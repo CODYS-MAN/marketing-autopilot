@@ -1,0 +1,133 @@
+import type { PostingSlot } from "./slotting";
+import type { VariantStatus } from "./status";
+
+/** Row shapes for the P1 tables (mirror supabase/migrations). */
+
+export interface Brand {
+  id: string;
+  owner_id: string;
+  name: string;
+  product_facts: string;
+  voice: string;
+  banned_claims: string[];
+  cta: string;
+  app_store_url: string | null;
+  default_hashtags: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GlossaryTermRow {
+  id: string;
+  owner_id: string;
+  brand_id: string;
+  locale: string | null;
+  term: string;
+  translation: string | null;
+  note: string | null;
+}
+
+export type Platform = "instagram" | "tiktok";
+export type AccountStatus = "connected" | "needs_reauth" | "error" | "disconnected";
+
+export interface Account {
+  id: string;
+  owner_id: string;
+  brand_id: string;
+  platform: Platform;
+  handle: string;
+  remote_user_id: string;
+  account_type: string | null;
+  locale: string;
+  timezone: string;
+  slots: PostingSlot[];
+  token_secret_id: string | null;
+  token_expires_at: string | null;
+  token_refreshed_at: string | null;
+  status: AccountStatus;
+  last_error: string | null;
+  created_at: string;
+}
+
+export type MediaKind = "image" | "carousel" | "video";
+export type BriefStatus = "generating" | "ready" | "failed";
+
+export interface MediaItem {
+  path: string;
+  mime: string;
+  kind: "image" | "video";
+}
+
+export interface Brief {
+  id: string;
+  owner_id: string;
+  brand_id: string;
+  mode: "upload";
+  title: string;
+  notes: string;
+  media: MediaItem[];
+  media_kind: MediaKind;
+  target_account_ids: string[];
+  master: { caption: string; hashtags: string[]; notes?: string } | null;
+  status: BriefStatus;
+  error: string | null;
+  created_at: string;
+}
+
+export type VariantKind = "image" | "carousel" | "reel";
+
+export interface Variant {
+  id: string;
+  owner_id: string;
+  brief_id: string;
+  account_id: string;
+  locale: string;
+  platform: Platform;
+  kind: VariantKind;
+  caption: string;
+  hashtags: string[];
+  media: MediaItem[];
+  cover_path: string | null;
+  status: VariantStatus;
+  scheduled_at: string | null;
+  remote_container_id: string | null;
+  remote_id: string | null;
+  permalink: string | null;
+  error: string | null;
+  warnings: string[];
+  regen_note: string | null;
+  publish_attempts: number;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type JobType = "generate_captions" | "regenerate_variant" | "publish_variant" | "refresh_ig_tokens";
+
+export interface JobPayloads {
+  generate_captions: { brief_id: string };
+  regenerate_variant: { variant_id: string; note?: string };
+  publish_variant: { variant_id: string };
+  refresh_ig_tokens: Record<string, never>;
+}
+
+export interface Job<T extends JobType = JobType> {
+  id: number;
+  owner_id: string | null;
+  type: T;
+  payload: JobPayloads[T];
+  status: "queued" | "running" | "done" | "failed";
+  run_at: string;
+  attempts: number;
+  max_attempts: number;
+  locked_at: string | null;
+  locked_by: string | null;
+  last_error: string | null;
+  dedupe_key: string | null;
+  created_at: string;
+}
+
+export function variantKindFor(media: MediaItem[]): VariantKind {
+  if (media.length > 1) return "carousel";
+  return media[0]?.kind === "video" ? "reel" : "image";
+}
