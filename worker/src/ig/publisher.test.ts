@@ -1,0 +1,276 @@
+import { describe, expect, it, vi } from "vitest";
+import { classifyGraphError, type ContainerStatusCode, GraphApiError, HttpIgGraph, type IgGraph } from "./graph";
+import { type PublishDeps, type PublishInput, publishToInstagram } from "./publisher";
+
+/** In-memory fake of the IG Graph API. Each container reports a queued list of status codes. */
+function fakeGraph(opts: {
+  quota?: [number, number];
+  statuses?: Record<string, ContainerStatusCode[]>;
+  defaultStatus?: ContainerStatusCode[];
+  publishError?: unknown;
+  createError?: unknown;
+  recent?: { id: string; caption?: string; permalink?: string }[];
+} = {}) {
+  let n = 0;
+  const created: { id: string; params: Record<string, unknown> }[] = [];
+  const polls: Record<string, number> = {};
+  const graph: IgGraph = {
+    getPublishingLimit: vi.fn(async () => ({
+      quota_usage: opts.quota?.[0] ?? 0,
+      quota_total: opts.quota?.[1] ?? 50,
+      quota_duration_s: 86400,
+    })),
+    createContainer: vi.fn(async (_u, _t, params) => {
+      if (opts.createError) throw opts.createError;
+      const id = `c${++n}`;
+      created.push({ id, params: params as Record<string, unknown> });
+      return id;
+    }),
+    getContainerStatus: vi.fn(async (id: string) => {
+      const list = opts.statuses?.[id] ?? opts.defaultStatus ?? ["FINISHED"];
+      const i = Math.min(polls[id] ?? 0, list.length - 1);
+      polls[id] = (polls[id] ?? 0) + 1;
+      return { status_code: list[i]!, status: list[i] === "ERROR" ? "ERROR: 2207026 unsupported format" : undefined };
+    }),
+    publish: vi.fn(async () => {
+      if (opts.publishError) throw opts.publishError;
+      return "m1";
+    }),
+    getMedia: vi.fn(async (id: string) => ({ id, permalink: `https://instagram.com/p/${id}` })),
+    listRecentMedia: vi.fn(async () => opts.recent ?? []),
+    refreshToken: vi.fn(),
+  };
+  return { graph, created, polls };
+}
+
+function deps(graph: IgGraph, extra: Partial<PublishDeps> = {}) {
+  const saved: (string | null)[] = [];
+  const d: PublishDeps = {
+    graph,
+    signUrl: async (p) => `https://storage.test/signed/${p}?token=x`,
+    saveContainer: async (_v, id) => {
+      saved.push(id);
+    },
+    sleep: async () => {},
+    pollIntervalMs: 1,
+    maxPolls: 5,
+    ...extra,
+  };
+  return { d, saved };
+}
+
+const base: PublishInput = {
+  variantId: "v1",
+  kind: "image",
+  caption: "Learn faster",
+  hashtags: ["study", "#focus"],
+  media: [{ path: "u/b/a.jpg", mime: "image/jpeg", kind: "image" }],
+  containerId: null,
+  igUserId: "1784",
+  token: "IGtoken",
+};
+
+describe("publishToInstagram", () => {
+  it("publishes a single image: quota → container → poll → publish → permalink", async () => {
+    const { graph, created } = fakeGraph({ statuses: { c1: ["IN_PROGRESS", "FINISHED"] } });
+    const { d, saved } = deps(graph);
+    const r = await publishToInstagram(base, d);
+    expect(r).toEqual({ type: "published", mediaId: "m1", permalink: "https://instagram.com/p/m1" });
+    expect(created).toHaveLength(1);
+    expect(created[0]!.params).toEqual({
+      image_url: "https://storage.test/signed/u/b/a.jpg?token=x",
+      caption: "Learn faster\n\n#study #focus",
+    });
+    expect(saved).toEqual(["c1"]); // container persisted before polling
+    expect(graph.getContainerStatus).toHaveBeenCalledTimes(2);
+    expect(graph.publish).toHaveBeenCalledWith("1784", "IGtoken", "c1");
+  });
+
+  it("checks content_publishing_limit first and backs off when exhausted", async () => {
+    const { graph } = fakeGraph({ quota: [50, 50] });
+    const { d } = deps(graph);
+    const r = await publishToInstagram(base, d);
+    expect(r).toMatchObject({ type: "retry", delayMs: 3_600_000 });
+    expect(graph.createContainer).not.toHaveBeenCalled();
+  });
+
+  it("creates a REELS container from a signed video URL", async () => {
+    const { graph, created } = fakeGraph();
+    const { d } = deps(graph);
+    const r = await publishToInstagram(
+      { ...base, kind: "reel", media: [{ path: "u/b/v.mp4", mime: "video/mp4", kind: "video" }], coverPath: "u/b/cover.jpg" },
+      d,
+    );
+    expect(r.type).toBe("published");
+    expect(created[0]!.params).toMatchObject({
+      media_type: "REELS",
+      video_url: "https://storage.test/signed/u/b/v.mp4?token=x",
+      cover_url: "https://storage.test/signed/u/b/cover.jpg?token=x",
+      share_to_feed: true,
+    });
+  });
+
+  it("creates carousel children, waits for them, then the parent with children ids", async () => {
+    const { graph, created } = fakeGraph({ statuses: { c2: ["IN_PROGRESS", "FINISHED"] } });
+    const { d, saved } = deps(graph);
+    const r = await publishToInstagram(
+      {
+        ...base,
+        kind: "carousel",
+        media: [
+          { path: "u/b/1.jpg", mime: "image/jpeg", kind: "image" },
+          { path: "u/b/2.mp4", mime: "video/mp4", kind: "video" },
+        ],
+      },
+      d,
+    );
+    expect(r.type).toBe("published");
+    expect(created.map((c) => c.params)).toEqual([
+      { image_url: "https://storage.test/signed/u/b/1.jpg?token=x", is_carousel_item: true },
+      { media_type: "VIDEO", video_url: "https://storage.test/signed/u/b/2.mp4?token=x", is_carousel_item: true },
+      { media_type: "CAROUSEL", children: ["c1", "c2"], caption: "Learn faster\n\n#study #focus" },
+    ]);
+    expect(saved).toEqual(["c3"]);
+    expect(graph.publish).toHaveBeenCalledWith("1784", "IGtoken", "c3");
+  });
+
+  it("rejects carousels outside 2–10 items without calling the API", async () => {
+    const { graph } = fakeGraph();
+    const { d } = deps(graph);
+    const r = await publishToInstagram({ ...base, kind: "carousel" }, d);
+    expect(r).toMatchObject({ type: "failed" });
+    expect(graph.createContainer).not.toHaveBeenCalled();
+  });
+
+  it("resumes with an existing container instead of re-uploading", async () => {
+    const { graph } = fakeGraph({ statuses: { c9: ["FINISHED"] } });
+    const { d } = deps(graph);
+    const r = await publishToInstagram({ ...base, containerId: "c9" }, d);
+    expect(r.type).toBe("published");
+    expect(graph.createContainer).not.toHaveBeenCalled();
+    expect(graph.publish).toHaveBeenCalledWith("1784", "IGtoken", "c9");
+  });
+
+  it("returns retry (keeping the container) when processing outlasts the poll budget", async () => {
+    const { graph } = fakeGraph({ defaultStatus: ["IN_PROGRESS"] });
+    const { d, saved } = deps(graph, { maxPolls: 3 });
+    const r = await publishToInstagram(base, d);
+    expect(r).toMatchObject({ type: "retry", reason: "Media still processing" });
+    expect(saved).toEqual(["c1"]); // not cleared
+    expect(graph.getContainerStatus).toHaveBeenCalledTimes(3);
+    expect(graph.publish).not.toHaveBeenCalled();
+  });
+
+  it("fails and clears the container when Instagram reports ERROR", async () => {
+    const { graph } = fakeGraph({ defaultStatus: ["ERROR"] });
+    const { d, saved } = deps(graph);
+    const r = await publishToInstagram(base, d);
+    expect(r).toMatchObject({ type: "failed" });
+    expect((r as { reason: string }).reason).toMatch(/unsupported format/);
+    expect(saved).toEqual(["c1", null]);
+  });
+
+  it("drops an EXPIRED container and asks for an immediate retry", async () => {
+    const { graph } = fakeGraph({ statuses: { c5: ["EXPIRED"] } });
+    const { d, saved } = deps(graph);
+    const r = await publishToInstagram({ ...base, containerId: "c5" }, d);
+    expect(r).toEqual({ type: "retry", reason: "Media container expired; will recreate", delayMs: 0 });
+    expect(saved).toEqual([null]);
+  });
+
+  it("recovers when the container was already PUBLISHED by a crashed attempt (no double post)", async () => {
+    const { graph } = fakeGraph({
+      statuses: { c7: ["PUBLISHED"] },
+      recent: [
+        { id: "m0", caption: "other" },
+        { id: "m7", caption: "Learn faster\n\n#study #focus", permalink: "https://instagram.com/p/m7" },
+      ],
+    });
+    const { d } = deps(graph);
+    const r = await publishToInstagram({ ...base, containerId: "c7" }, d);
+    expect(r).toEqual({ type: "published", mediaId: "m7", permalink: "https://instagram.com/p/m7", recovered: true });
+    expect(graph.publish).not.toHaveBeenCalled();
+  });
+
+  it("maps an invalid token to failed + needsReauth", async () => {
+    const { graph } = fakeGraph({ createError: new GraphApiError("Error validating access token", 400, 190) });
+    const { d } = deps(graph);
+    expect(await publishToInstagram(base, d)).toMatchObject({ type: "failed", needsReauth: true });
+  });
+
+  it("maps rate limits and transient errors to retry", async () => {
+    const rl = fakeGraph({ publishError: new GraphApiError("Application request limit reached", 400, 4) });
+    expect(await publishToInstagram(base, deps(rl.graph).d)).toMatchObject({ type: "retry", delayMs: 900_000 });
+    const tr = fakeGraph({ publishError: new GraphApiError("An unexpected error has occurred", 500, 2) });
+    expect(await publishToInstagram(base, deps(tr.graph).d)).toMatchObject({ type: "retry" });
+    const nr = fakeGraph({ publishError: new GraphApiError("Media ID is not available", 400, 9007, 2207027) });
+    expect(await publishToInstagram(base, deps(nr.graph).d)).toMatchObject({ type: "retry", delayMs: 60_000 });
+  });
+
+  it("clears the container when Instagram could not fetch our media URL", async () => {
+    const { graph } = fakeGraph({ publishError: new GraphApiError("Media download has failed", 400, 9004, 2207052) });
+    const { d, saved } = deps(graph);
+    expect(await publishToInstagram(base, d)).toMatchObject({ type: "retry" });
+    expect(saved).toEqual(["c1", null]);
+  });
+
+  it("treats unknown 4xx errors as permanent", async () => {
+    const { graph } = fakeGraph({ createError: new GraphApiError("Invalid parameter", 400, 100) });
+    expect(await publishToInstagram(base, deps(graph).d)).toMatchObject({ type: "failed", reason: "Invalid parameter" });
+  });
+
+  it("still succeeds if the permalink lookup fails", async () => {
+    const { graph } = fakeGraph();
+    (graph.getMedia as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("boom"));
+    expect(await publishToInstagram(base, deps(graph).d)).toEqual({ type: "published", mediaId: "m1", permalink: null });
+  });
+});
+
+describe("classifyGraphError", () => {
+  it("classifies", () => {
+    expect(classifyGraphError(new GraphApiError("x", 400, 190)).kind).toBe("auth");
+    expect(classifyGraphError(new GraphApiError("x", 429)).kind).toBe("rate_limit");
+    expect(classifyGraphError(new GraphApiError("x", 503)).kind).toBe("transient");
+    expect(classifyGraphError(new GraphApiError("x", 400, 100, undefined, true)).kind).toBe("transient");
+    expect(classifyGraphError(new Error("socket hang up")).kind).toBe("transient");
+    expect(classifyGraphError(new GraphApiError("x", 400, 100)).kind).toBe("permanent");
+  });
+});
+
+describe("HttpIgGraph", () => {
+  it("sends form-encoded POSTs and parses Graph errors", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url.includes("media_publish")) {
+        return new Response(JSON.stringify({ error: { message: "Invalid token", code: 190, fbtrace_id: "abc" } }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ id: "c1" }), { status: 200 });
+    };
+    const g = new HttpIgGraph("v24.0", fetchImpl);
+    expect(await g.createContainer("17", "tok", { image_url: "https://x/a.jpg", caption: "hi" })).toBe("c1");
+    expect(calls[0]!.url).toBe("https://graph.instagram.com/v24.0/17/media");
+    const body = new URLSearchParams(String(calls[0]!.init!.body));
+    expect(Object.fromEntries(body)).toEqual({ image_url: "https://x/a.jpg", caption: "hi", access_token: "tok" });
+
+    const err = await g.publish("17", "tok", "c1").catch((e) => e);
+    expect(err).toBeInstanceOf(GraphApiError);
+    expect(err).toMatchObject({ code: 190, httpStatus: 400, fbtraceId: "abc" });
+  });
+
+  it("reads content_publishing_limit", async () => {
+    const g = new HttpIgGraph("v24.0", async (url) => {
+      expect(url).toContain("/17/content_publishing_limit?fields=quota_usage%2Cconfig&access_token=tok");
+      return new Response(JSON.stringify({ data: [{ quota_usage: 3, config: { quota_total: 50, quota_duration: 86400 } }] }));
+    });
+    expect(await g.getPublishingLimit("17", "tok")).toEqual({ quota_usage: 3, quota_total: 50, quota_duration_s: 86400 });
+  });
+
+  it("uses the unversioned refresh endpoint", async () => {
+    const g = new HttpIgGraph("v24.0", async (url) => {
+      expect(url).toBe("https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=tok");
+      return new Response(JSON.stringify({ access_token: "new", expires_in: 5184000 }));
+    });
+    expect(await g.refreshToken("tok")).toEqual({ access_token: "new", expires_in: 5184000 });
+  });
+});

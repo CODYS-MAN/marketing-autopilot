@@ -1,0 +1,238 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import {
+  type Brand,
+  type CaptionIssue,
+  type CaptionOutput,
+  CaptionOutputSchema,
+  type GlossaryTerm,
+  IG_LIMITS,
+  normalizeHashtags,
+  validateCaption,
+} from "@ma/core";
+
+/** One image passed to Claude so it can describe what is actually in the post. */
+export interface ImageInput {
+  mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  base64: string;
+}
+
+export interface CopyContext {
+  brand: Pick<Brand, "name" | "product_facts" | "voice" | "banned_claims" | "cta" | "app_store_url" | "default_hashtags">;
+  glossary: GlossaryTerm[];
+  mediaKind: "image" | "carousel" | "video";
+  briefTitle: string;
+  briefNotes: string;
+}
+
+export interface MasterRequest extends CopyContext {
+  images: ImageInput[];
+  /** Reviewer feedback when regenerating. */
+  note?: string;
+  previous?: Pick<CaptionOutput, "caption" | "hashtags">;
+}
+
+export interface TranscreateRequest extends CopyContext {
+  locale: string;
+  master: Pick<CaptionOutput, "caption" | "hashtags">;
+  note?: string;
+  previous?: Pick<CaptionOutput, "caption" | "hashtags">;
+}
+
+export interface CopyResult {
+  output: CaptionOutput;
+  /** Issues still present after the last attempt (shown to the reviewer as warnings). */
+  issues: CaptionIssue[];
+  attempts: number;
+}
+
+/** The single model call the copywriter needs; swapped for a fake in tests. */
+export type StructuredCall = (args: {
+  model: string;
+  system: string;
+  messages: Anthropic.MessageParam[];
+}) => Promise<CaptionOutput>;
+
+export class ModelRefusalError extends Error {}
+
+export function anthropicStructuredCall(client: Anthropic): StructuredCall {
+  return async ({ model, system, messages }) => {
+    const response = await client.messages.parse({
+      model,
+      max_tokens: 16000,
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+      messages,
+      output_config: { format: zodOutputFormat(CaptionOutputSchema) },
+    });
+    if (response.stop_reason === "refusal") {
+      throw new ModelRefusalError(`Model declined the request (${response.stop_details?.category ?? "no category"})`);
+    }
+    if (response.stop_reason === "max_tokens") {
+      throw new Error("Model output was cut off (max_tokens)");
+    }
+    if (!response.parsed_output) {
+      throw new Error("Model returned no parseable output");
+    }
+    return response.parsed_output;
+  };
+}
+
+function glossaryBlock(glossary: GlossaryTerm[]): string {
+  if (glossary.length === 0) return "(none)";
+  return glossary
+    .map((g) =>
+      g.translation
+        ? `- "${g.term}" → always "${g.translation}"${g.locale ? ` (${g.locale})` : ""}`
+        : `- "${g.term}" → never translate; keep exactly as written`,
+    )
+    .join("\n");
+}
+
+/** Stable per-brand system prompt (cached). Per-request details go in the user turn. */
+export function buildSystemPrompt(ctx: CopyContext): string {
+  const b = ctx.brand;
+  return `You write Instagram captions for ${b.name}. Every caption is reviewed by a human before it is posted.
+
+<brand>
+<product_facts>
+${b.product_facts || "(not provided)"}
+</product_facts>
+<voice>
+${b.voice || "(not provided)"}
+</voice>
+<call_to_action>${b.cta || "(not provided)"}</call_to_action>
+<app_store_link>${b.app_store_url ?? "(none)"}</app_store_link>
+<default_hashtags>${b.default_hashtags.join(" ") || "(none)"}</default_hashtags>
+</brand>
+
+<rules>
+- Only state things supported by the product facts. Ad and post claims must match what the App Store listing says.
+- Never use these claims or phrases, in any language: ${b.banned_claims.length ? b.banned_claims.map((c) => `"${c}"`).join(", ") : "(none listed)"}.
+- Instagram limits: caption plus hashtags at most ${IG_LIMITS.captionMaxChars} characters; at most ${IG_LIMITS.hashtagsMax} hashtags in total. Aim for 3–12 well-chosen hashtags.
+- Links in Instagram captions are not clickable; point to "link in bio" instead of pasting the URL.
+- Put hashtags only in the "hashtags" array (no leading #, letters/digits/underscore only), never in the caption body.
+- Start with a hook that works in the first 125 characters, since Instagram truncates there.
+</rules>
+
+<glossary>
+${glossaryBlock(ctx.glossary)}
+</glossary>`;
+}
+
+function describeMedia(ctx: CopyContext, imageCount: number): string {
+  const kind =
+    ctx.mediaKind === "video"
+      ? "a Reel (vertical video). You cannot see the video; rely on the creator's notes."
+      : ctx.mediaKind === "carousel"
+        ? `a carousel post${imageCount ? `; the first ${imageCount} slide(s) are attached` : ""}.`
+        : "a single image post (attached).";
+  return `The post is ${kind}`;
+}
+
+function feedbackBlock(note?: string, previous?: Pick<CaptionOutput, "caption" | "hashtags">): string {
+  if (!note && !previous) return "";
+  return `
+<revision>
+${previous ? `<previous_caption>\n${previous.caption}\n</previous_caption>\n<previous_hashtags>${previous.hashtags.join(" ")}</previous_hashtags>` : ""}
+${note ? `<reviewer_note>${note}</reviewer_note>\nRewrite the caption to address the reviewer's note.` : ""}
+</revision>`;
+}
+
+export function buildMasterMessage(req: MasterRequest): Anthropic.MessageParam {
+  const content: Anthropic.ContentBlockParam[] = req.images.map((img) => ({
+    type: "image",
+    source: { type: "base64", media_type: img.mediaType, data: img.base64 },
+  }));
+  content.push({
+    type: "text",
+    text: `Write the English (en-US) master caption for this post. Other languages will be transcreated from it.
+
+${describeMedia(req, req.images.length)}
+
+<brief>
+<title>${req.briefTitle || "(untitled)"}</title>
+<creator_notes>
+${req.briefNotes || "(none)"}
+</creator_notes>
+</brief>
+${feedbackBlock(req.note, req.previous)}`,
+  });
+  return { role: "user", content };
+}
+
+export function buildTranscreateMessage(req: TranscreateRequest): Anthropic.MessageParam {
+  return {
+    role: "user",
+    content: `Transcreate this Instagram caption for the ${req.locale} audience.
+
+Transcreate, don't translate literally: keep the meaning, hook and call to action, but make it read as if a native ${req.locale} creator wrote it. Use the idioms, tone and spelling of ${req.locale}. Pick hashtags people in that market actually search (mix local-language and a few global ones); don't just translate the English hashtags. Follow the glossary exactly.
+
+${describeMedia(req, 0)}
+
+<master_caption locale="en-US">
+${req.master.caption}
+</master_caption>
+<master_hashtags>${req.master.hashtags.join(" ")}</master_hashtags>
+<creator_notes>${req.briefNotes || "(none)"}</creator_notes>
+${feedbackBlock(req.note, req.previous)}
+
+Write the "notes" field in English.`,
+  };
+}
+
+function issuesFeedback(issues: CaptionIssue[]): string {
+  return `Your caption breaks these rules:\n${issues.map((i) => `- ${i.message}`).join("\n")}\n\nReturn a corrected version.`;
+}
+
+/**
+ * Call the model, validate against IG limits / banned claims / glossary, and
+ * retry with the specific problems fed back. After `maxAttempts`, return the
+ * last output with its remaining issues (the reviewer sees them as warnings).
+ */
+export async function writeValidated(
+  call: StructuredCall,
+  args: { model: string; system: string; first: Anthropic.MessageParam; sourceText?: string },
+  rules: { bannedClaims: string[]; glossary: GlossaryTerm[] },
+  maxAttempts = 3,
+): Promise<CopyResult> {
+  const messages: Anthropic.MessageParam[] = [args.first];
+  let last: CaptionOutput | undefined;
+  let issues: CaptionIssue[] = [];
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const raw = await call({ model: args.model, system: args.system, messages: [...messages] });
+    last = { ...raw, hashtags: normalizeHashtags(raw.hashtags) };
+    issues = validateCaption(last, { ...rules, sourceText: args.sourceText });
+    if (issues.length === 0) return { output: last, issues, attempts: attempt };
+    messages.push({ role: "assistant", content: JSON.stringify(raw) });
+    messages.push({ role: "user", content: issuesFeedback(issues) });
+  }
+  return { output: last!, issues, attempts: maxAttempts };
+}
+
+export class Copywriter {
+  constructor(
+    private readonly call: StructuredCall,
+    private readonly models: { master: string; localize: string },
+  ) {}
+
+  writeMaster(req: MasterRequest): Promise<CopyResult> {
+    return writeValidated(
+      this.call,
+      { model: this.models.master, system: buildSystemPrompt(req), first: buildMasterMessage(req) },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+    );
+  }
+
+  transcreate(req: TranscreateRequest): Promise<CopyResult> {
+    return writeValidated(
+      this.call,
+      {
+        model: this.models.localize,
+        system: buildSystemPrompt(req),
+        first: buildTranscreateMessage(req),
+        sourceText: req.master.caption,
+      },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+    );
+  }
+}

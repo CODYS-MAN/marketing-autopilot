@@ -1,0 +1,185 @@
+/**
+ * Minimal Instagram Graph API client for "Instagram API with Instagram Login"
+ * (graph.instagram.com). Only what the P1 publisher and token refresh need.
+ */
+
+export type ContainerStatusCode = "EXPIRED" | "ERROR" | "FINISHED" | "IN_PROGRESS" | "PUBLISHED";
+
+export interface CreateContainerParams {
+  media_type?: "REELS" | "CAROUSEL" | "VIDEO" | "IMAGE" | "STORIES";
+  image_url?: string;
+  video_url?: string;
+  cover_url?: string;
+  caption?: string;
+  is_carousel_item?: boolean;
+  children?: string[];
+  share_to_feed?: boolean;
+}
+
+export interface PublishingLimit {
+  quota_usage: number;
+  quota_total: number;
+  quota_duration_s: number;
+}
+
+export interface IgGraph {
+  getPublishingLimit(userId: string, token: string): Promise<PublishingLimit>;
+  createContainer(userId: string, token: string, params: CreateContainerParams): Promise<string>;
+  getContainerStatus(containerId: string, token: string): Promise<{ status_code: ContainerStatusCode; status?: string }>;
+  publish(userId: string, token: string, creationId: string): Promise<string>;
+  getMedia(mediaId: string, token: string): Promise<{ id: string; permalink?: string }>;
+  listRecentMedia(userId: string, token: string, limit: number): Promise<{ id: string; caption?: string; permalink?: string; timestamp?: string }[]>;
+  refreshToken(token: string): Promise<{ access_token: string; expires_in: number }>;
+}
+
+export class GraphApiError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus: number,
+    readonly code?: number,
+    readonly subcode?: number,
+    readonly isTransient?: boolean,
+    readonly fbtraceId?: string,
+  ) {
+    super(message);
+    this.name = "GraphApiError";
+  }
+}
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+export class HttpIgGraph implements IgGraph {
+  private readonly base: string;
+  constructor(
+    version: string,
+    private readonly fetchImpl: FetchLike = fetch,
+    host = "https://graph.instagram.com",
+  ) {
+    this.base = `${host}/${version}`;
+  }
+
+  private async request<T>(method: "GET" | "POST", path: string, token: string, params: Record<string, string> = {}): Promise<T> {
+    const url = new URL(path.startsWith("http") ? path : `${this.base}${path}`);
+    let body: URLSearchParams | undefined;
+    if (method === "GET") {
+      for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+      url.searchParams.set("access_token", token);
+    } else {
+      body = new URLSearchParams({ ...params, access_token: token });
+    }
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url.toString(), {
+        method,
+        body,
+        headers: body ? { "content-type": "application/x-www-form-urlencoded" } : undefined,
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (e) {
+      // Network error / timeout → transient
+      throw new GraphApiError(`Network error calling ${path}: ${(e as Error).message}`, 0, undefined, undefined, true);
+    }
+    const text = await res.text();
+    let json: unknown;
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = { raw: text.slice(0, 500) };
+    }
+    if (!res.ok || (json as { error?: unknown }).error) {
+      const err = (json as { error?: Record<string, unknown> }).error ?? {};
+      throw new GraphApiError(
+        String(err.error_user_msg ?? err.message ?? `HTTP ${res.status}`),
+        res.status,
+        typeof err.code === "number" ? err.code : undefined,
+        typeof err.error_subcode === "number" ? err.error_subcode : undefined,
+        err.is_transient === true,
+        typeof err.fbtrace_id === "string" ? err.fbtrace_id : undefined,
+      );
+    }
+    return json as T;
+  }
+
+  async getPublishingLimit(userId: string, token: string): Promise<PublishingLimit> {
+    const r = await this.request<{ data?: { quota_usage?: number; config?: { quota_total?: number; quota_duration?: number } }[] }>(
+      "GET",
+      `/${userId}/content_publishing_limit`,
+      token,
+      { fields: "quota_usage,config" },
+    );
+    const d = r.data?.[0];
+    return {
+      quota_usage: d?.quota_usage ?? 0,
+      quota_total: d?.config?.quota_total ?? 50,
+      quota_duration_s: d?.config?.quota_duration ?? 86400,
+    };
+  }
+
+  async createContainer(userId: string, token: string, p: CreateContainerParams): Promise<string> {
+    const params: Record<string, string> = {};
+    if (p.media_type) params.media_type = p.media_type;
+    if (p.image_url) params.image_url = p.image_url;
+    if (p.video_url) params.video_url = p.video_url;
+    if (p.cover_url) params.cover_url = p.cover_url;
+    if (p.caption !== undefined) params.caption = p.caption;
+    if (p.is_carousel_item) params.is_carousel_item = "true";
+    if (p.children) params.children = p.children.join(",");
+    if (p.share_to_feed !== undefined) params.share_to_feed = String(p.share_to_feed);
+    const r = await this.request<{ id: string }>("POST", `/${userId}/media`, token, params);
+    return r.id;
+  }
+
+  async getContainerStatus(containerId: string, token: string) {
+    return this.request<{ status_code: ContainerStatusCode; status?: string }>("GET", `/${containerId}`, token, {
+      fields: "status_code,status",
+    });
+  }
+
+  async publish(userId: string, token: string, creationId: string): Promise<string> {
+    const r = await this.request<{ id: string }>("POST", `/${userId}/media_publish`, token, { creation_id: creationId });
+    return r.id;
+  }
+
+  async getMedia(mediaId: string, token: string) {
+    return this.request<{ id: string; permalink?: string }>("GET", `/${mediaId}`, token, { fields: "id,permalink" });
+  }
+
+  async listRecentMedia(userId: string, token: string, limit: number) {
+    const r = await this.request<{ data: { id: string; caption?: string; permalink?: string; timestamp?: string }[] }>(
+      "GET",
+      `/${userId}/media`,
+      token,
+      { fields: "id,caption,permalink,timestamp", limit: String(limit) },
+    );
+    return r.data ?? [];
+  }
+
+  async refreshToken(token: string) {
+    // Unversioned endpoint.
+    const url = new URL(this.base);
+    return this.request<{ access_token: string; expires_in: number }>("GET", `${url.origin}/refresh_access_token`, token, {
+      grant_type: "ig_refresh_token",
+    });
+  }
+}
+
+export type ErrorClass =
+  | { kind: "auth" } // token invalid/expired → reconnect account
+  | { kind: "rate_limit" } // back off for a while
+  | { kind: "media_fetch" } // IG could not fetch our URL → rebuild container with fresh signed URL
+  | { kind: "not_ready" } // container not finished yet
+  | { kind: "transient" }
+  | { kind: "permanent" };
+
+/** Classify Graph API errors into retry strategies. */
+export function classifyGraphError(e: unknown): ErrorClass {
+  if (!(e instanceof GraphApiError)) return { kind: "transient" };
+  const { code, subcode, httpStatus } = e;
+  if (code === 190 || httpStatus === 401 || subcode === 463 || subcode === 460) return { kind: "auth" };
+  if (code === 4 || code === 17 || code === 32 || code === 613 || code === 80002 || httpStatus === 429 || subcode === 2207042)
+    return { kind: "rate_limit" };
+  if (code === 9007 || subcode === 2207027) return { kind: "not_ready" };
+  if (code === 9004 || subcode === 2207052 || subcode === 2207003) return { kind: "media_fetch" };
+  if (e.isTransient || code === 1 || code === 2 || httpStatus === 0 || httpStatus >= 500) return { kind: "transient" };
+  return { kind: "permanent" };
+}

@@ -1,0 +1,146 @@
+import type { Account, Variant } from "@ma/core";
+import { audit, type Db } from "./db";
+import type { IgGraph } from "./ig/graph";
+import { publishToInstagram, type PublishOutcome } from "./ig/publisher";
+import { log } from "./log";
+
+export interface PublishHandlerDeps {
+  db: Db;
+  graph: IgGraph;
+  mediaUrlTtlSeconds: number;
+  dryRun: boolean;
+  sleep(ms: number): Promise<void>;
+}
+
+/** What the job loop should do with the publish job afterwards. */
+export type PublishJobResult =
+  | { type: "done" }
+  | { type: "retry"; reason: string; delayMs?: number }
+  | { type: "reschedule"; runAt: Date };
+
+export async function handlePublishVariant(
+  deps: PublishHandlerDeps,
+  payload: { variant_id: string },
+  ctx: { attempt: number; maxAttempts: number; now?: Date },
+): Promise<PublishJobResult> {
+  const { db } = deps;
+  const now = ctx.now ?? new Date();
+  const { data: variant, error } = await db.from("variants").select("*").eq("id", payload.variant_id).maybeSingle<Variant>();
+  if (error) throw new Error(`load variant: ${error.message}`);
+  if (!variant) return { type: "done" };
+
+  // Approval gate: only variants a human approved (→ scheduled) are published.
+  if (variant.status !== "scheduled" && variant.status !== "publishing") {
+    log.info("variant not scheduled; dropping publish job", { variant: variant.id, status: variant.status });
+    return { type: "done" };
+  }
+  if (variant.status === "scheduled" && variant.scheduled_at && new Date(variant.scheduled_at) > now) {
+    return { type: "reschedule", runAt: new Date(variant.scheduled_at) };
+  }
+
+  // Claim: scheduled → publishing (conditional, so a concurrent unschedule wins).
+  if (variant.status === "scheduled") {
+    const { data: claimed, error: claimErr } = await db
+      .from("variants")
+      .update({ status: "publishing", publish_attempts: variant.publish_attempts + 1, error: null })
+      .eq("id", variant.id)
+      .eq("status", "scheduled")
+      .select("id")
+      .maybeSingle();
+    if (claimErr) throw new Error(`claim variant: ${claimErr.message}`);
+    if (!claimed) return { type: "done" };
+  }
+
+  const { data: account } = await db.from("accounts").select("*").eq("id", variant.account_id).maybeSingle<Account>();
+  let outcome: PublishOutcome;
+  if (!account || account.status === "disconnected") {
+    outcome = { type: "failed", reason: "Account is disconnected" };
+  } else if (account.platform !== "instagram") {
+    outcome = { type: "failed", reason: `Publishing to ${account.platform} arrives in P2` };
+  } else {
+    const { data: token, error: tokErr } = await db.rpc("get_account_token", { p_account_id: account.id });
+    if (tokErr) throw new Error(`read token: ${tokErr.message}`);
+    if (!token) {
+      outcome = { type: "failed", reason: "No Instagram token stored; reconnect the account", needsReauth: true };
+    } else if (deps.dryRun) {
+      log.info("IG_DRY_RUN: would publish", { variant: variant.id, kind: variant.kind, account: account.handle });
+      outcome = { type: "published", mediaId: `dry-run-${variant.id}`, permalink: null };
+    } else {
+      outcome = await publishToInstagram(
+        {
+          variantId: variant.id,
+          kind: variant.kind,
+          caption: variant.caption,
+          hashtags: variant.hashtags,
+          media: variant.media,
+          coverPath: variant.cover_path,
+          containerId: variant.remote_container_id,
+          igUserId: account.remote_user_id,
+          token: token as string,
+        },
+        {
+          graph: deps.graph,
+          sleep: deps.sleep,
+          signUrl: async (path) => {
+            const { data, error: e } = await db.storage.from("media").createSignedUrl(path, deps.mediaUrlTtlSeconds);
+            if (e || !data) throw new Error(`sign media URL: ${e?.message}`);
+            return data.signedUrl;
+          },
+          saveContainer: async (variantId, containerId) => {
+            const { error: e } = await db.from("variants").update({ remote_container_id: containerId }).eq("id", variantId);
+            if (e) throw new Error(`save container: ${e.message}`);
+          },
+        },
+      );
+    }
+  }
+
+  return applyOutcome(db, variant, account, outcome, ctx);
+}
+
+async function applyOutcome(
+  db: Db,
+  variant: Variant,
+  account: Account | null,
+  outcome: PublishOutcome,
+  ctx: { attempt: number; maxAttempts: number },
+): Promise<PublishJobResult> {
+  if (outcome.type === "published") {
+    await db
+      .from("variants")
+      .update({
+        status: "published",
+        remote_id: outcome.mediaId,
+        permalink: outcome.permalink,
+        published_at: new Date().toISOString(),
+        error: null,
+        warnings: outcome.recovered
+          ? [...variant.warnings, "Published on a previous attempt; media id recovered by caption match."]
+          : variant.warnings,
+      })
+      .eq("id", variant.id);
+    await audit(db, {
+      owner_id: variant.owner_id,
+      action: "variant_published",
+      entity: "variant",
+      entity_id: variant.id,
+      data: { remote_id: outcome.mediaId, permalink: outcome.permalink },
+    });
+    return { type: "done" };
+  }
+
+  const finalAttempt = ctx.attempt >= ctx.maxAttempts;
+  if (outcome.type === "retry" && !finalAttempt) {
+    // Back to scheduled so the dashboard shows it is waiting; the job loop re-queues with backoff.
+    await db.from("variants").update({ status: "scheduled", error: `Retrying: ${outcome.reason}` }).eq("id", variant.id);
+    return { type: "retry", reason: outcome.reason, delayMs: outcome.delayMs };
+  }
+
+  const reason = outcome.type === "retry" ? `Gave up after ${ctx.attempt} attempts: ${outcome.reason}` : outcome.reason;
+  await db.from("variants").update({ status: "failed", error: reason }).eq("id", variant.id);
+  if (outcome.type === "failed" && outcome.needsReauth && account) {
+    await db.from("accounts").update({ status: "needs_reauth", last_error: reason }).eq("id", account.id);
+  }
+  await audit(db, { owner_id: variant.owner_id, action: "variant_publish_failed", entity: "variant", entity_id: variant.id, data: { reason } });
+  return { type: "done" };
+}
