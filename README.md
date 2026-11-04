@@ -1,0 +1,89 @@
+# Marketing Autopilot
+
+Plans, writes, localizes and schedules Instagram posts across several accounts, with a human approval step in front of every post. This repo is **Phase 1**: brand kit, Instagram accounts over OAuth, captions for uploaded media, the review queue, the IG publisher and a calendar. The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and the one-time Meta/Supabase setup is in [docs/SETUP.md](docs/SETUP.md).
+
+```
+web/            Next.js 16 dashboard (App Router, Tailwind, Supabase Auth magic link)
+worker/         Long-running Node worker: polls the jobs table (Claude captions, IG publishing, token refresh)
+packages/core/  Shared TypeScript: caption schema + validation, slotting, status machine, row types
+supabase/       config.toml + migrations (schema, RLS, job queue, Vault token functions, storage bucket, pg_cron)
+```
+
+## How it flows
+
+1. **Upload** media and pick target accounts. The browser uploads the files straight into the private `media` bucket under `<user id>/<brief id>/`, then a `briefs` row and a `generate_captions` job are created.
+2. The **worker** claims the job (`claim_job()`, `FOR UPDATE SKIP LOCKED`). It writes the English master caption with `claude-opus-5-5`, looking at up to 4 images, then transcreates per account locale with `claude-sonnet-5-5`. Output is structured JSON (zod schema). Each caption is checked against the Instagram limits (2,200 chars, 30 hashtags), the banned claims and the glossary; on a failure the worker feeds the problems back and asks again (up to 3 tries). Leftover problems show up as warnings.
+3. Each account becomes a `variant` in `pending_review`, **auto-slotted** into that account's next free posting slot in its own timezone.
+4. In the **review queue** you can edit the caption, hashtags or slot, then Approve, Regenerate with a note, or Reject. "Approve all locales" approves every variant of a brief in one click. Approval moves a variant `approved → scheduled`, and a database trigger then creates its publish job at `scheduled_at`.
+5. At the slot time the **publisher** runs these steps:
+   - checks `content_publishing_limit`;
+   - creates the container (IMAGE, CAROUSEL with child containers, or REELS via `video_url`), using 1-hour signed Storage URLs;
+   - polls `status_code`, then calls `media_publish`;
+   - stores `remote_id` and the permalink.
+
+   Transient errors retry with exponential backoff, and the container id is kept so a retry resumes rather than re-uploads.
+
+Status machine (enforced in [packages/core/src/status.ts](packages/core/src/status.ts) **and** in Postgres by the `variants_status_guard` trigger; a test checks that the two agree):
+
+```
+draft → pending_review → approved → scheduled → publishing → published
+                      ↘ rejected                           ↘ failed → pending_review (re-review)
+```
+
+Nothing reaches `scheduled` without passing `approved`. Only the worker (service role) can move a variant into `publishing` or `published` or write publish results, so the dashboard can't post anything directly.
+
+## Running locally
+
+Prerequisites: Node 22 (`nvm use`), pnpm 9 (`corepack enable`), Docker Desktop, and the Supabase CLI.
+
+```bash
+pnpm install
+supabase start            # prints the API URL, publishable key and secret key
+supabase db reset         # applies supabase/migrations
+cp .env.example .env      # fill in the keys from `supabase status`, plus ANTHROPIC_API_KEY and INSTAGRAM_APP_*
+```
+
+Then run the two processes in separate terminals:
+
+```bash
+pnpm dev:web              # http://localhost:3000; magic-link emails land in Mailpit at http://127.0.0.1:54324
+```
+
+```bash
+pnpm dev:worker           # polls the jobs table
+```
+
+First use:
+
+1. Go to **Brand kit** and create the brand (product facts, voice, banned claims, CTA, App Store link), then add glossary terms such as `Flashblock` with "never translate".
+2. Go to **Accounts**, choose **Connect Instagram**, and set each account's locale, timezone and posting times.
+3. Go to **Upload**, add media, and choose **Generate captions**. You land on the review grid for that brief.
+
+Instagram has to download media from a public URL. A local Supabase (`127.0.0.1`) can't be reached from Meta, so real publishing needs a hosted Supabase project, or a tunnel to the local API. To try the whole flow locally without posting, set `IG_DRY_RUN=1`.
+
+### Checks
+
+```bash
+pnpm test                 # vitest: caption schema/validation, slotting, status machine (and its SQL twin), publisher state machine with a fake Graph API, job loop, copywriter retry loop
+pnpm build                # typecheck + build every package (worker bundle → worker/dist)
+pnpm --filter web lint
+```
+
+### Worker in Docker
+
+```bash
+docker build -f worker/Dockerfile -t marketing-autopilot-worker .
+```
+
+```bash
+docker run --env-file .env marketing-autopilot-worker
+```
+
+The worker is a plain long-running process: don't run it in Supabase Edge Functions, which stop at 150 s. Run one or more copies; jobs are claimed with `SKIP LOCKED`, and a job whose lock is older than 15 minutes is picked up again.
+
+## Security notes
+
+- The Claude API key, the Supabase secret key and the IG tokens are only read server-side, by the worker and by Next.js route handlers and server actions.
+- Long-lived IG tokens live in **Supabase Vault**. `store_account_token` and `get_account_token` are `SECURITY DEFINER` functions that only `service_role` can execute. A trigger stops the dashboard role from changing token fields.
+- Every table has RLS: rows are visible only to their owner (`owner_id = auth.uid()`). Storage objects are limited to the user's own folder.
+- A daily `pg_cron` job enqueues `refresh_ig_tokens`. Accounts that can't be refreshed are flagged `needs_reauth`, and the dashboard shows a banner for them.
