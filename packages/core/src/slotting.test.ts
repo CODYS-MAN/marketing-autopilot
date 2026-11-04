@@ -95,3 +95,13 @@ describe("slot helpers", () => {
     expect(isOnSlot(new Date("2026-11-09T09:00:00Z"), slots, "UTC")).toBe(false);
   });
 });
+
+describe("datetime-local helpers", () => {
+  it("round-trips in the account timezone", async () => {
+    const { toLocalInputValue, fromLocalInputValue } = await import("./slotting");
+    const at = new Date("2026-11-04T17:00:00Z");
+    expect(toLocalInputValue(at, "Europe/Madrid")).toBe("2026-11-04T18:00");
+    expect(fromLocalInputValue("2026-11-04T18:00", "Europe/Madrid")?.toISOString()).toBe(at.toISOString());
+    expect(fromLocalInputValue("garbage", "UTC")).toBeNull();
+  });
+});

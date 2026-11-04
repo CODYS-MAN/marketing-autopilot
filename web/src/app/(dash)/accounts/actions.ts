@@ -1,0 +1,48 @@
+"use server";
+import { isValidTimeZone, PostingSlotsSchema } from "@ma/core";
+import { refresh } from "next/cache";
+import { z } from "zod";
+import { requireUser } from "@/lib/auth";
+
+export type FormState = { ok?: boolean; error?: string };
+
+const AccountForm = z.object({
+  id: z.string().uuid(),
+  locale: z.string().trim().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, "Locale must look like es-ES"),
+  timezone: z.string().trim().refine(isValidTimeZone, "Unknown timezone"),
+  times: z.string(),
+});
+
+/** "09:00, 18:30" + checked weekdays → [{ time, days }] */
+export async function saveAccount(_prev: FormState, form: FormData): Promise<FormState> {
+  const { supabase } = await requireUser();
+  const parsed = AccountForm.safeParse({
+    id: form.get("id"),
+    locale: form.get("locale"),
+    timezone: form.get("timezone"),
+    times: form.get("times") ?? "",
+  });
+  if (!parsed.success) return { error: parsed.error.issues.map((i) => i.message).join("; ") };
+  const days = form.getAll("days").map(Number).filter((d) => d >= 0 && d <= 6);
+  const times = parsed.data.times.split(/[\s,]+/).filter(Boolean).map((t) => (t.length === 4 ? `0${t}` : t));
+  const slots = PostingSlotsSchema.safeParse(
+    [...new Set(times)].sort().map((time) => (days.length === 0 || days.length === 7 ? { time } : { time, days })),
+  );
+  if (!slots.success) return { error: "Posting times must be HH:MM, separated by commas" };
+  if (slots.data.length === 0) return { error: "Add at least one posting time" };
+  const { error } = await supabase
+    .from("accounts")
+    .update({ locale: parsed.data.locale, timezone: parsed.data.timezone, slots: slots.data })
+    .eq("id", parsed.data.id);
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true };
+}
+
+export async function disconnectAccount(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = z.string().uuid().parse(form.get("id"));
+  await supabase.from("accounts").delete().eq("id", id);
+  await supabase.from("audit_log").insert({ action: "account_disconnected", entity: "account", entity_id: id });
+  refresh();
+}

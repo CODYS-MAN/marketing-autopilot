@@ -179,7 +179,7 @@ returns boolean language sql immutable as $$
     when 'scheduled'      then p_to in ('publishing', 'pending_review', 'approved')
     when 'publishing'     then p_to in ('published', 'failed', 'scheduled')
     when 'published'      then false
-    when 'failed'         then p_to in ('scheduled', 'pending_review', 'draft')
+    when 'failed'         then p_to in ('pending_review', 'draft')
     when 'rejected'       then p_to in ('draft', 'pending_review')
   end
 $$;

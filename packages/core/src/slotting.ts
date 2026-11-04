@@ -102,3 +102,20 @@ export function isOnSlot(at: Date, slots: PostingSlot[], timeZone: string): bool
   const dow = Number(formatInTimeZone(at, timeZone, "i")) % 7; // ISO 1..7 (Mon..Sun) → 0..6 (Sun..Sat)
   return slots.some((s) => s.time === hm && (!s.days || s.days.length === 0 || s.days.includes(dow)));
 }
+
+/** Format an instant as the value of an <input type="datetime-local"> in the given timezone. */
+export function toLocalInputValue(at: Date, timeZone: string): string {
+  return formatInTimeZone(at, timeZone, "yyyy-MM-dd'T'HH:mm");
+}
+
+/** Parse an <input type="datetime-local"> value interpreted in the given timezone. */
+export function fromLocalInputValue(value: string, timeZone: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) return null;
+  const d = fromZonedTime(value.length === 16 ? `${value}:00` : value, timeZone);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Human label like "Wed 4 Nov, 18:00 (Europe/Madrid)". */
+export function formatInAccountTz(at: Date, timeZone: string): string {
+  return `${formatInTimeZone(at, timeZone, "EEE d MMM, HH:mm")} (${timeZone})`;
+}

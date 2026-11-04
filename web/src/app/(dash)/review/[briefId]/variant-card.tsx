@@ -1,0 +1,159 @@
+"use client";
+import { composeCaption, EDITABLE_STATUSES, IG_LIMITS, type Variant } from "@ma/core";
+import { useActionState, useState } from "react";
+import { StatusBadge } from "@/components/status-badge";
+import {
+  type ActionResult,
+  approveAll,
+  approveVariant,
+  regenerateVariant,
+  rejectVariant,
+  saveVariant,
+  unscheduleVariant,
+} from "../actions";
+
+function Msg({ r }: { r: ActionResult }) {
+  if (r.error) return <p className="text-xs text-red-600">{r.error}</p>;
+  if (r.ok) return <p className="text-xs text-emerald-700">{r.ok}</p>;
+  return null;
+}
+
+export function ApproveAllButton({ briefId, count }: { briefId: string; count: number }) {
+  const [r, action, pending] = useActionState<ActionResult, FormData>(approveAll, {});
+  return (
+    <form action={action} className="text-right">
+      <input type="hidden" name="brief_id" value={briefId} />
+      <button className="btn-primary" disabled={pending}>
+        {pending ? "Approving…" : `Approve all locales (${count})`}
+      </button>
+      <Msg r={r} />
+    </form>
+  );
+}
+
+export function VariantCard(props: {
+  variant: Variant;
+  handle: string;
+  timezone: string;
+  slotInput: string;
+  slotLabel: string;
+}) {
+  const v = props.variant;
+  const editable = EDITABLE_STATUSES.includes(v.status);
+  const [caption, setCaption] = useState(v.caption);
+  const [hashtags, setHashtags] = useState(v.hashtags.map((h) => `#${h}`).join(" "));
+  const [note, setNote] = useState("");
+  const [showRegen, setShowRegen] = useState(false);
+  const [saveR, save, saving] = useActionState<ActionResult, FormData>(saveVariant, {});
+  const [approveR, approve, approving] = useActionState<ActionResult, FormData>(approveVariant, {});
+  const [regenR, regen, regening] = useActionState<ActionResult, FormData>(regenerateVariant, {});
+  const [rejectR, reject] = useActionState<ActionResult, FormData>(rejectVariant, {});
+  const [unschedR, unschedule] = useActionState<ActionResult, FormData>(unscheduleVariant, {});
+
+  const tags = hashtags.split(/[\s,]+/).filter(Boolean);
+  const length = [...composeCaption(caption, tags)].length;
+  const busy = saving || approving || regening;
+
+  return (
+    <div className="card flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="font-medium">@{props.handle}</div>
+          <div className="text-xs text-zinc-500">
+            {v.locale} · {v.kind}
+          </div>
+        </div>
+        <StatusBadge status={v.status} />
+      </div>
+
+      {v.status === "draft" ? (
+        <p className="text-sm text-zinc-500">Writing{v.regen_note ? ` with your note: “${v.regen_note}”` : ""}…</p>
+      ) : (
+        <form action={approve} className="flex flex-col gap-2">
+          <input type="hidden" name="id" value={v.id} />
+          <textarea
+            name="caption"
+            className="input min-h-48 text-sm"
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            disabled={!editable}
+          />
+          <input
+            name="hashtags"
+            className="input text-xs"
+            value={hashtags}
+            onChange={(e) => setHashtags(e.target.value)}
+            disabled={!editable}
+          />
+          <div className={`text-xs ${length > IG_LIMITS.captionMaxChars || tags.length > IG_LIMITS.hashtagsMax ? "text-red-600" : "text-zinc-500"}`}>
+            {length}/{IG_LIMITS.captionMaxChars} chars · {tags.length}/{IG_LIMITS.hashtagsMax} hashtags
+          </div>
+          <div>
+            <label className="label text-xs">Slot ({props.timezone})</label>
+            <input type="datetime-local" name="slot" className="input text-sm" defaultValue={props.slotInput} disabled={!editable} />
+            {!editable && <p className="help">{props.slotLabel}</p>}
+          </div>
+
+          {v.warnings.length > 0 && (
+            <ul className="list-disc space-y-0.5 rounded bg-amber-50 py-2 pl-6 pr-2 text-xs text-amber-900">
+              {v.warnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          )}
+          {v.error && <p className="rounded bg-red-50 p-2 text-xs text-red-700">{v.error}</p>}
+          {v.permalink && (
+            <a href={v.permalink} target="_blank" rel="noreferrer" className="text-sm text-indigo-700 underline">
+              View on Instagram
+            </a>
+          )}
+
+          {editable && (
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary" disabled={busy}>
+                {approving ? "Approving…" : v.status === "failed" ? "Approve & retry" : "Approve"}
+              </button>
+              <button className="btn" formAction={save} disabled={busy}>
+                {saving ? "Saving…" : "Save edits"}
+              </button>
+              <button type="button" className="btn" onClick={() => setShowRegen((s) => !s)} disabled={busy}>
+                Regenerate…
+              </button>
+              {v.status !== "rejected" && (
+                <button className="btn-danger" formAction={reject} disabled={busy}>
+                  Reject
+                </button>
+              )}
+            </div>
+          )}
+          {(v.status === "scheduled" || v.status === "approved") && (
+            <button className="btn self-start" formAction={unschedule}>
+              Unschedule & edit
+            </button>
+          )}
+          <Msg r={approveR} />
+          <Msg r={saveR} />
+          <Msg r={rejectR} />
+          <Msg r={unschedR} />
+        </form>
+      )}
+
+      {showRegen && editable && (
+        <form action={regen} className="flex flex-col gap-2 border-t border-zinc-100 pt-3">
+          <input type="hidden" name="id" value={v.id} />
+          <textarea
+            name="note"
+            className="input min-h-16 text-sm"
+            placeholder="What should change? e.g. shorter hook, less formal, mention exam season"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <button className="btn self-start" disabled={regening}>
+            {regening ? "Queuing…" : "Regenerate with note"}
+          </button>
+          <Msg r={regenR} />
+        </form>
+      )}
+    </div>
+  );
+}

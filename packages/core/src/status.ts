@@ -34,8 +34,8 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, readonly VariantStatus[]
   // Publisher outcome; `scheduled` = transient error, will retry with backoff.
   publishing: ["published", "failed", "scheduled"],
   published: [],
-  // Manual retry (back into the schedule) or back to review/regenerate.
-  failed: ["scheduled", "pending_review", "draft"],
+  // Retry = back to review (and through approval again) or regenerate.
+  failed: ["pending_review", "draft"],
   // A rejected variant can be revived by regenerating.
   rejected: ["draft", "pending_review"],
 };
