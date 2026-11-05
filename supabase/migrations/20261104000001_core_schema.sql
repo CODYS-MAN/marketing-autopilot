@@ -268,9 +268,7 @@ create or replace function public.claim_job(
   p_types text[] default null,
   p_stale_after interval default interval '15 minutes'
 ) returns setof public.jobs
-language plpgsql security definer set search_path = '' as $$
-begin
-  return query
+language sql security definer set search_path = '' as $$
   update public.jobs j
      set status = 'running', locked_at = now(), locked_by = p_worker, attempts = j.attempts + 1
    where j.id = (
@@ -283,7 +281,7 @@ begin
       limit 1
    )
   returning j.*;
-end $$;
+$$;
 revoke all on function public.claim_job(text, text[], interval) from public, anon, authenticated;
 grant execute on function public.claim_job(text, text[], interval) to service_role;
 
@@ -295,12 +293,12 @@ language plpgsql security definer set search_path = '' as $$
 begin
   if new.status = 'scheduled'
      and (old.status is distinct from 'scheduled' or new.scheduled_at is distinct from old.scheduled_at) then
-    insert into public.jobs (owner_id, type, payload, run_at, dedupe_key, max_attempts)
+    insert into public.jobs as j (owner_id, type, payload, run_at, dedupe_key, max_attempts)
     values (new.owner_id, 'publish_variant', jsonb_build_object('variant_id', new.id),
             greatest(new.scheduled_at, now()), 'publish:' || new.id, 8)
     on conflict (dedupe_key) where dedupe_key is not null and status in ('queued', 'running')
     do update set run_at = excluded.run_at
-      where public.jobs.status = 'queued' and old.status is distinct from 'publishing';
+      where j.status = 'queued' and old.status is distinct from 'publishing';
   elsif old.status = 'scheduled' and new.status in ('approved', 'pending_review') then
     delete from public.jobs where dedupe_key = 'publish:' || new.id and status = 'queued';
   end if;
