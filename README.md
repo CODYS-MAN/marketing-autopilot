@@ -69,6 +69,12 @@ pnpm build                # typecheck + build every package (worker bundle → w
 pnpm --filter web lint
 ```
 
+Database smoke test: 37 checks covering RLS, the status guard, publish-job triggers, Vault token access and `claim_job`. It runs as the real `authenticated` and `service_role` roles in one transaction that is rolled back:
+
+```bash
+docker exec -i supabase_db_marketing-autopilot psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/smoke.sql
+```
+
 ### Worker in Docker
 
 ```bash

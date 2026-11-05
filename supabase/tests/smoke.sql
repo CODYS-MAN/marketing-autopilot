@@ -1,0 +1,141 @@
+-- Smoke test for the P1 schema. Run against a local DB after `supabase db reset`:
+--   docker exec -i supabase_db_marketing-autopilot psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/smoke.sql
+-- Runs in one transaction and rolls back. Prints PASS lines; any failure raises and stops.
+begin;
+
+create temp table ids (k text primary key, v uuid);
+grant all on ids to authenticated, service_role;
+
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-00000000000a', 'a@test.local', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-00000000000b', 'b@test.local', 'authenticated', 'authenticated');
+
+create or replace function pg_temp.as_user(uid text) returns void language plpgsql as $$
+begin
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+end $$;
+create or replace function pg_temp.as_service() returns void language plpgsql as $$
+begin
+  perform set_config('role', 'service_role', true);
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+end $$;
+create or replace function pg_temp.expect_error(sql text, label text) returns void language plpgsql as $$
+begin
+  begin
+    execute sql;
+  exception when others then
+    raise notice 'PASS % (rejected: %)', label, sqlerrm;
+    return;
+  end;
+  raise exception 'FAIL % — statement succeeded but should have been rejected', label;
+end $$;
+create or replace function pg_temp.check(ok boolean, label text) returns void language plpgsql as $$
+begin
+  if ok then raise notice 'PASS %', label; else raise exception 'FAIL %', label; end if;
+end $$;
+
+-- User A creates a brand (RLS insert with owner default).
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into brands (name, banned_claims) values ('Flashblock', '{guaranteed}');
+insert into ids select 'brand', id from brands where name = 'Flashblock';
+select pg_temp.check((select owner_id from brands limit 1) = '00000000-0000-0000-0000-00000000000a', 'brand owner defaults to auth.uid()');
+insert into glossary_terms (brand_id, term) select v, 'Flashblock' from ids where k = 'brand';
+select pg_temp.expect_error($$insert into accounts (brand_id, platform, handle, remote_user_id) select v, 'instagram', 'x', '1' from ids where k='brand'$$,
+  'users cannot create accounts directly');
+
+-- Service role (OAuth callback / worker) creates account, token, brief, variant.
+select pg_temp.as_service();
+insert into accounts (owner_id, brand_id, platform, handle, remote_user_id, locale, timezone)
+  select '00000000-0000-0000-0000-00000000000a', v, 'instagram', 'flashblock.es', '1784', 'es-ES', 'Europe/Madrid' from ids where k = 'brand';
+insert into ids select 'account', id from accounts where handle = 'flashblock.es';
+select store_account_token((select v from ids where k='account'), 'IGQ-secret-token', now() + interval '60 days');
+select pg_temp.check(get_account_token((select v from ids where k='account')) = 'IGQ-secret-token', 'token round-trips through Vault');
+select pg_temp.check((select token_secret_id is not null and status = 'connected' from accounts limit 1), 'account points at vault secret');
+select store_account_token((select v from ids where k='account'), 'IGQ-rotated', now() + interval '60 days');
+select pg_temp.check(get_account_token((select v from ids where k='account')) = 'IGQ-rotated', 'token update reuses the secret');
+select pg_temp.check((select count(*) from vault.secrets where name like 'account_token_%') = 1, 'one vault secret per account');
+
+insert into briefs (owner_id, brand_id, media_kind, target_account_ids, media)
+  select '00000000-0000-0000-0000-00000000000a', b.v, 'image', array[a.v], '[{"path":"a/b/1.jpg","mime":"image/jpeg","kind":"image"}]'
+  from ids b, ids a where b.k = 'brand' and a.k = 'account';
+insert into ids select 'brief', id from briefs limit 1;
+select pg_temp.expect_error($$insert into variants (owner_id, brief_id, account_id, locale, platform, kind, status)
+  select '00000000-0000-0000-0000-00000000000a', b.v, a.v, 'es-ES', 'instagram', 'image', 'scheduled' from ids b, ids a where b.k='brief' and a.k='account'$$,
+  'variants cannot be inserted already scheduled');
+insert into variants (owner_id, brief_id, account_id, locale, platform, kind, caption, status, scheduled_at)
+  select '00000000-0000-0000-0000-00000000000a', b.v, a.v, 'es-ES', 'instagram', 'image', 'Hola', 'pending_review', now() + interval '2 hours'
+  from ids b, ids a where b.k = 'brief' and a.k = 'account';
+insert into ids select 'variant', id from variants limit 1;
+select pg_temp.expect_error($$update variants set status = 'published'$$, 'illegal transition pending_review → published (even for service role)');
+
+-- Token access is service-role only.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.expect_error($$select get_account_token((select v from ids where k='account'))$$, 'authenticated cannot read tokens');
+select pg_temp.expect_error($$select store_account_token((select v from ids where k='account'), 'x', now())$$, 'authenticated cannot write tokens');
+select pg_temp.expect_error($$select * from claim_job('evil')$$, 'authenticated cannot claim jobs');
+select pg_temp.expect_error($$update accounts set token_secret_id = gen_random_uuid()$$, 'users cannot change token fields');
+select pg_temp.expect_error($$select count(*) from vault.decrypted_secrets$$, 'authenticated cannot read the vault');
+update accounts set locale = 'es-MX', slots = '[{"time":"10:00"}]';
+select pg_temp.check((select locale from accounts limit 1) = 'es-MX', 'users can edit account settings');
+
+-- User B sees nothing of A.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from brands) + (select count(*) from accounts) + (select count(*) from briefs) + (select count(*) from variants) = 0,
+  'RLS hides other owners'' rows');
+update variants set status = 'approved';
+select pg_temp.as_service();
+select pg_temp.check((select status from variants limit 1) = 'pending_review', 'other owner cannot approve');
+
+-- A approves → scheduled → publish job appears.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.expect_error($$update variants set status = 'scheduled'$$, 'cannot skip approved');
+select pg_temp.expect_error($$insert into jobs (type, payload) values ('publish_variant', '{}')$$, 'users cannot enqueue publish jobs');
+insert into jobs (type, payload) select 'regenerate_variant', jsonb_build_object('variant_id', v) from ids where k = 'variant';
+update variants set status = 'approved';
+select pg_temp.check((select approved_at is not null from variants limit 1), 'approved_at stamped');
+update variants set status = 'scheduled';
+select pg_temp.check((select count(*) from jobs where type = 'publish_variant' and status = 'queued') = 1, 'publish job created on schedule');
+select pg_temp.check((select abs(extract(epoch from (j.run_at - v.scheduled_at))) < 1 from jobs j, variants v where j.type = 'publish_variant'),
+  'publish job runs at scheduled_at');
+update variants set scheduled_at = scheduled_at + interval '1 day';
+select pg_temp.check((select count(*) from jobs where type = 'publish_variant') = 1
+  and (select abs(extract(epoch from (j.run_at - v.scheduled_at))) < 1 from jobs j, variants v where j.type = 'publish_variant'),
+  'rescheduling moves the same job');
+select pg_temp.expect_error($$update variants set status = 'publishing'$$, 'users cannot start publishing');
+select pg_temp.expect_error($$update variants set remote_id = '123'$$, 'users cannot write publish results');
+update variants set status = 'pending_review';
+select pg_temp.check((select count(*) from jobs where type = 'publish_variant') = 0, 'unscheduling deletes the queued publish job');
+update variants set status = 'approved';
+update variants set status = 'scheduled', scheduled_at = now() - interval '1 minute';
+
+-- Worker claims and publishes.
+select pg_temp.as_service();
+select pg_temp.check((select type from claim_job('w1', array['publish_variant'])) = 'publish_variant', 'claim_job returns the due publish job');
+select pg_temp.check((select status = 'running' and attempts = 1 and locked_by = 'w1' from jobs where type = 'publish_variant'), 'claimed job is locked');
+select pg_temp.check((select count(*) from claim_job('w2', array['publish_variant'])) = 0, 'a locked job is not claimed twice');
+update variants set status = 'publishing';
+update variants set status = 'scheduled'; -- transient error → retry
+select pg_temp.check((select count(*) from jobs where type = 'publish_variant') = 1, 'retry does not duplicate the running job');
+update variants set status = 'publishing';
+update variants set status = 'published', remote_id = '1789', permalink = 'https://instagram.com/p/x';
+
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.expect_error($$update variants set caption = 'changed'$$, 'published variants are immutable');
+select pg_temp.expect_error($$update variants set status = 'draft'$$, 'published is terminal');
+
+-- Stale lock reclaim.
+select pg_temp.as_service();
+update jobs set locked_at = now() - interval '1 hour' where type = 'regenerate_variant';
+update jobs set status = 'running' where type = 'regenerate_variant';
+select pg_temp.check((select type from claim_job('w3', null, interval '15 minutes')) = 'regenerate_variant', 'stale running job is reclaimed');
+
+-- Platform plumbing.
+reset role;
+select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs')) = 2, 'pg_cron jobs scheduled');
+select pg_temp.check((select not public and 'image/jpeg' = any (allowed_mime_types) from storage.buckets where id = 'media'), 'private media bucket');
+select pg_temp.check((select bool_and(relrowsecurity) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'), 'RLS enabled on every public table');
+delete from accounts;
+select pg_temp.check((select count(*) from vault.secrets where name like 'account_token_%') = 0, 'deleting an account deletes its vault secret');
+
+rollback;
