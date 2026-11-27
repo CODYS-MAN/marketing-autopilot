@@ -23,7 +23,9 @@ const EnvSchema = z.object({
 export type WorkerEnv = z.infer<typeof EnvSchema>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
-  const parsed = EnvSchema.safeParse(source);
+  // `KEY=` in .env arrives as "", which should mean "not set" (optional keys, defaults).
+  const present = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  const parsed = EnvSchema.safeParse(present);
   if (!parsed.success) {
     const msg = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n  ");
     throw new Error(`Invalid worker environment:\n  ${msg}`);

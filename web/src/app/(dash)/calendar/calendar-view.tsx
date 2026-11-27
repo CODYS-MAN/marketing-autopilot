@@ -1,6 +1,9 @@
 "use client";
 import type { VariantStatus } from "@ma/core";
 import Link from "next/link";
+import { useSyncExternalStore } from "react";
+
+const noopSubscribe = () => () => {};
 
 export interface CalendarItem {
   id: string;
@@ -25,6 +28,11 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export function CalendarView({ year, month, items }: { year: number; month: number; items: CalendarItem[] }) {
+  // Day buckets, times and labels all use the browser's timezone and locale, which the
+  // server doesn't know, so the grid is rendered in the browser only (no hydration mismatch).
+  const inBrowser = useSyncExternalStore(noopSubscribe, () => true, () => false);
+  if (!inBrowser) return <div className="h-[36rem] animate-pulse rounded-lg bg-zinc-100" />;
+
   const first = new Date(year, month - 1, 1);
   const gridStart = new Date(first);
   gridStart.setDate(1 - ((first.getDay() + 6) % 7)); // weeks start Monday
