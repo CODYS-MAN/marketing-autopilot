@@ -17,7 +17,9 @@ export const serverEnv = {
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
-  igAppId: () => req("INSTAGRAM_APP_ID"),
-  igAppSecret: () => req("INSTAGRAM_APP_SECRET"),
-  igGraphVersion: () => process.env.IG_GRAPH_VERSION ?? "v24.0",
+  /** Meta app (App settings → Basic) and its Unified login configuration ID. */
+  metaAppId: () => req("META_APP_ID"),
+  metaAppSecret: () => req("META_APP_SECRET"),
+  metaLoginConfigId: () => req("META_LOGIN_CONFIG_ID"),
+  igGraphVersion: () => process.env.IG_GRAPH_VERSION ?? "v27.0",
 };

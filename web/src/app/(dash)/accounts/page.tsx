@@ -25,8 +25,8 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
 
       {(accounts ?? []).length === 0 && (
         <div className="card text-sm text-zinc-500">
-          No accounts yet. The Instagram account must be a Business or Creator account, and you must be a tester on the Meta
-          app (see docs/SETUP.md).
+          No accounts yet. Each Instagram account must be a professional account owned by your business portfolio. In the
+          Meta login, tick every account you want to connect (see docs/SETUP.md).
         </div>
       )}
       <datalist id="timezones">
@@ -46,8 +46,12 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
               <div>
                 <div className="font-medium">@{a.handle}</div>
                 <div className="text-xs text-zinc-500">
-                  {a.platform} · {a.account_type ?? "unknown type"} · token{" "}
-                  {a.token_expires_at ? `expires ${new Date(a.token_expires_at).toISOString().slice(0, 10)}` : "missing"}
+                  {a.platform} · token{" "}
+                  {!a.token_secret_id
+                    ? "missing"
+                    : a.token_expires_at
+                      ? `expires ${new Date(a.token_expires_at).toISOString().slice(0, 10)}`
+                      : "never expires"}
                 </div>
               </div>
               <span

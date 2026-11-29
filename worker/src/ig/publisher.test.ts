@@ -38,7 +38,6 @@ function fakeGraph(opts: {
     }),
     getMedia: vi.fn(async (id: string) => ({ id, permalink: `https://instagram.com/p/${id}` })),
     listRecentMedia: vi.fn(async () => opts.recent ?? []),
-    refreshToken: vi.fn(),
   };
   return { graph, created, polls };
 }
@@ -249,7 +248,7 @@ describe("HttpIgGraph", () => {
     };
     const g = new HttpIgGraph("v24.0", fetchImpl);
     expect(await g.createContainer("17", "tok", { image_url: "https://x/a.jpg", caption: "hi" })).toBe("c1");
-    expect(calls[0]!.url).toBe("https://graph.instagram.com/v24.0/17/media");
+    expect(calls[0]!.url).toBe("https://graph.facebook.com/v24.0/17/media");
     const body = new URLSearchParams(String(calls[0]!.init!.body));
     expect(Object.fromEntries(body)).toEqual({ image_url: "https://x/a.jpg", caption: "hi", access_token: "tok" });
 
@@ -264,13 +263,5 @@ describe("HttpIgGraph", () => {
       return new Response(JSON.stringify({ data: [{ quota_usage: 3, config: { quota_total: 50, quota_duration: 86400 } }] }));
     });
     expect(await g.getPublishingLimit("17", "tok")).toEqual({ quota_usage: 3, quota_total: 50, quota_duration_s: 86400 });
-  });
-
-  it("uses the unversioned refresh endpoint", async () => {
-    const g = new HttpIgGraph("v24.0", async (url) => {
-      expect(url).toBe("https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=tok");
-      return new Response(JSON.stringify({ access_token: "new", expires_in: 5184000 }));
-    });
-    expect(await g.refreshToken("tok")).toEqual({ access_token: "new", expires_in: 5184000 });
   });
 });

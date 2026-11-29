@@ -2,7 +2,7 @@
 
 This is the shortest path to a real post. It uses a **hosted Supabase** project, which Instagram needs so it can download your media, and runs the **dashboard and worker on your Mac**. Do the steps in order.
 
-Estimated time: about 45 minutes. You'll use the Instagram app on your phone in steps 1 and 3.
+Estimated time: about 45 minutes. You'll use the Instagram app on your phone in step 1.
 
 ---
 
@@ -61,23 +61,24 @@ Start with **one** test account. Add the others once the first post works.
 
 ---
 
-## Step 3: Create the Meta app with Instagram Login (15 min, browser + phone)
+## Step 3: Create the Meta app with Unified login (10 min, browser)
+
+Meta stopped offering "API setup with Instagram login" to new apps in late 2026. New apps get **API setup with Unified login**, which runs on Facebook Login for Business. It needs the Instagram account to be owned by your business portfolio.
 
 1. Go to <https://developers.facebook.com/apps> and choose **Create app**.
-   - Use case: **Manage messaging & content on Instagram**, or **Other** and then **Business** if that one isn't offered.
-   - App name: for example `Flashblock Autopilot`. You don't need to link a business portfolio yet.
-2. In the app, open **Instagram** in the left menu and choose **API setup with Instagram login**.
-3. Copy the **Instagram app ID** and **Instagram app secret** shown there. These are *not* the Facebook App ID at the top of the page.
-4. In section **3. Set up Instagram business login**, open **Business login settings**. Under **OAuth redirect URIs**, add:
+   - **Use cases:** filter by **Content management** and tick **Manage messaging & content on Instagram**. Nothing else.
+   - **Business:** pick the business portfolio that owns the Instagram account.
+   - **Requirements:** nothing to do. Finish and create the app.
+2. On the app's **Dashboard**, click **Customize the Manage messaging & content on Instagram use case**, then **API setup with Unified login**.
+3. In **1. Configure your app**, choose **Create new configuration** and keep the template defaults: a system-user access token that never expires, an Instagram account as the business asset, and permissions that include `instagram_content_publish`. Copy the **configuration ID**.
+4. On the same page, under **Register a new redirect URL**, add exactly this and choose **Save**:
 
    ```
    https://localhost:3000/api/instagram/callback
    ```
 
-   Then choose **Save**. The URI must match exactly, including https and no trailing slash.
-5. Go to **App roles → Roles**. Under **Instagram Testers**, choose **Add people** and type the Instagram handle from step 1.
-6. **On the phone:** in Instagram, go to **Settings → Website permissions → Apps and websites → Tester invites** (in some versions it's **Settings → Apps and websites**). Accept the invite.
-7. Leave the app in **Development** mode. Testers can use it on their own accounts without App Review.
+5. In the left menu, open **App settings → Basic** and copy the **App ID** and **App secret**.
+6. Leave the app in **Development** mode. You have a role on the app as its creator, so you can connect your own portfolio's accounts without App Review.
 
 ---
 
@@ -107,7 +108,8 @@ Set these values and leave everything else as it is:
 | `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_…` |
 | `APP_URL` | `https://localhost:3000` |
 | `ALLOWED_EMAILS` | The email address you'll sign in with |
-| `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` | From step 3.3 |
+| `META_APP_ID` / `META_APP_SECRET` | From step 3.5 |
+| `META_LOGIN_CONFIG_ID` | From step 3.3 |
 | `ANTHROPIC_API_KEY` | From step 4 |
 | `IG_DRY_RUN` | `1`, for the rehearsal first |
 
@@ -139,7 +141,7 @@ Wait until the log shows `worker started`.
 
 1. Open <https://localhost:3000>, enter your email, and click the link in the email you receive. Hosted Supabase sends a few emails per hour on the free tier; if one doesn't arrive, wait and try again.
 2. On **Brand kit**, fill in the product facts, voice, banned claims, CTA and App Store link, then save. In **Glossary**, add `Flashblock` with **never translate**.
-3. On **Accounts**, choose **Connect Instagram** and sign in with the test account. Approve the permissions. You'll come back to the dashboard with the account listed.
+3. On **Accounts**, choose **Connect Instagram** and continue with Facebook. Pick your business portfolio and tick the Instagram account(s) to connect. You'll come back to the dashboard with each ticked account listed.
 4. On the account, set its **locale** (for example `en-US`), **timezone** and **posting times**. Add one time about 1–2 hours from now, because slots start at least 60 minutes in the future.
 
 ---
@@ -166,8 +168,8 @@ Wait until the log shows `worker started`.
 
 | Symptom | Fix |
 |---|---|
-| Instagram shows "Invalid redirect URI" | The URI in step 3.4 must be exactly `https://localhost:3000/api/instagram/callback`, and `APP_URL` must be `https://localhost:3000` |
-| "Insufficient developer role" / can't log in | The tester invite (steps 3.5–3.6) wasn't accepted, or the account isn't professional (step 1) |
+| Meta says the redirect URL is blocked or invalid | The URI in step 3.4 must be exactly `https://localhost:3000/api/instagram/callback`, and `APP_URL` must be `https://localhost:3000`. If it still fails, also add it under **Facebook Login for Business → Settings → Valid OAuth Redirect URIs** |
+| "No Instagram account was shared" | In the Meta login, tick the Instagram account. If it isn't listed, it isn't owned by the business portfolio, or it isn't a professional account (step 1) |
 | Magic link opens `http://…` or fails | The Site URL and Redirect URL in step 2.4 must use `https://localhost:3000` |
 | Variant goes **failed** with a media error | Instagram couldn't fetch the image. Check you're on hosted Supabase (not `127.0.0.1`), and use JPEG at 1080 px wide or less |
 | Captions never appear | Check the worker log for an Anthropic error (key or billing) |
@@ -175,5 +177,5 @@ Wait until the log shows `worker started`.
 
 ## After the first post works
 
-- Connect the remaining IG accounts. Each one needs steps 1, 3.5 and 3.6 (tester invite) and then step 7.3.
+- Connect the remaining IG accounts: make each one professional (step 1), add it to the business portfolio, then choose **Connect Instagram** again and tick all of them.
 - Later: deploy the dashboard (Vercel) and the worker (Fly.io/Railway). That needs a real https domain added to the Meta redirect URIs and to Supabase. This is a separate step, ask when ready.

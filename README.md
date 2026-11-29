@@ -40,7 +40,7 @@ Prerequisites: Node 22 (`nvm use`), pnpm 9 (`corepack enable`), Docker Desktop, 
 pnpm install
 supabase start            # prints the API URL, publishable key and secret key
 supabase db reset         # applies supabase/migrations
-cp .env.example .env      # fill in the keys from `supabase status`, plus ANTHROPIC_API_KEY and INSTAGRAM_APP_*
+cp .env.example .env      # fill in the keys from `supabase status`, plus ANTHROPIC_API_KEY and META_*
 ```
 
 Then run the two processes in separate terminals:

@@ -4,20 +4,24 @@ Nothing in this repo creates Meta apps or posts anything by itself. These are th
 
 ## 1. Instagram accounts → Business or Creator
 
-On each account (e.g. @flashblock, @flashblock.es), go to **Settings → Account type and tools → Switch to professional account**, and choose Creator or Business. Publishing through the API only works for professional accounts. A Facebook Page is **not** needed with Instagram Login.
+On each account (e.g. @flashblock, @flashblock.es), go to **Settings → Account type and tools → Switch to professional account**, and choose Creator or Business. Publishing through the API only works for professional accounts. Each account must also be owned by your Meta business portfolio (business.facebook.com → Settings → Accounts → Instagram accounts). A Facebook Page is **not** needed.
 
-## 2. Meta developer app with Instagram Login
+## 2. Meta developer app with Unified login
 
-1. Go to <https://developers.facebook.com/apps> and choose **Create app**. Pick the "Other" use case (or "Manage messaging & content on Instagram"), then **Business** type.
-2. Add the **Instagram** product, and choose **API setup with Instagram login**.
-3. Under **Instagram app ID / Instagram app secret**, copy the values into `.env` as `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET`. These are not the Facebook app id and secret.
-4. Under **Set up Instagram business login → Business login settings → OAuth redirect URIs**, add both of these:
-   - `http://localhost:3000/api/instagram/callback`
+Meta stopped offering "API setup with Instagram login" to new apps in late 2026. New apps get **API setup with Unified login**, which runs on Facebook Login for Business.
+
+1. Go to <https://developers.facebook.com/apps> and choose **Create app**. Under use cases, filter by **Content management** and tick **Manage messaging & content on Instagram**. Connect the business portfolio that owns your Instagram accounts; Unified login needs one.
+2. On the app's dashboard, open the Instagram use case (**Customize**), then **API setup with Unified login**.
+3. In **1. Configure your app**, choose **Create new configuration** and keep the template: system-user access token that never expires, an Instagram account as the business asset, and permissions that include `instagram_basic` and `instagram_content_publish`. Copy the configuration ID into `.env` as `META_LOGIN_CONFIG_ID`.
+4. On the same page, under **Register a new redirect URL**, add both of these:
+   - `https://localhost:3000/api/instagram/callback`
    - `https://<your-dashboard-domain>/api/instagram/callback`
 
-   The URI must match `APP_URL` exactly. Meta may require https for anything that isn't localhost.
-5. Permissions used: `instagram_business_basic` and `instagram_business_content_publish`.
-6. **Development mode is enough for your own accounts.** Go to **App roles → Roles → Add people → Instagram Tester**, enter each IG handle, then accept the invite in Instagram under **Settings → Apps and websites → Tester invites**. App Review is only needed if people outside the app's roles connect accounts.
+   The URI must match `APP_URL` exactly, and it must be https. If the login says the URL is blocked, also add it under **Facebook Login for Business → Settings → Valid OAuth Redirect URIs**.
+5. In **App settings → Basic**, copy the **App ID** and **App secret** into `.env` as `META_APP_ID` and `META_APP_SECRET`.
+6. **Development mode is enough for your own accounts**: you have a role on the app as its creator. App Review and Live mode are only needed if businesses outside your portfolio connect accounts.
+
+When you choose **Connect Instagram** in the dashboard, log in with Facebook, pick the business portfolio, and tick every Instagram account to connect. Each ticked account is added, and they share one system-user token.
 
 ## 3. Supabase project
 
@@ -46,7 +50,7 @@ Create a key at <https://console.anthropic.com/> and set `ANTHROPIC_API_KEY`. Th
 
 Copy `.env.example` to `.env` at the repo root; every variable is documented there. In production:
 
-- **Dashboard** (for example on Vercel), set: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `ALLOWED_EMAILS`, `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`.
+- **Dashboard** (for example on Vercel), set: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `ALLOWED_EMAILS`, `META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID`.
 - **Worker** (Docker on Fly.io, Railway, or your Mac), set: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, and optionally the model and tuning variables.
 
 ## 6. First run checklist

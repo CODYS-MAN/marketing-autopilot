@@ -63,7 +63,7 @@ First customer: Flashblock (iOS, App Store install goal). The design stays multi
 - Status flow: `draft → pending_review → approved → scheduled → publishing → published | failed`.
 
 ### 6. Publisher
-- **Instagram:** uses the Instagram API with Instagram Login and `instagram_business_content_publish`. The account must be a Business or Creator account.
+- **Instagram:** uses the Instagram API with Unified login (Facebook Login for Business with a login configuration; the only option Meta offers new apps since late 2026) and `instagram_content_publish`. One login shares any number of professional accounts owned by the business portfolio, and returns a non-expiring system-user token used on graph.facebook.com.
   - Flow: create a container (`REELS` with a `video_url`, or a carousel with child containers), poll `status_code`, then call `media_publish`.
   - Media is served from short-lived signed Supabase Storage URLs.
   - The limit is 50 posts per 24 h per account (check `content_publishing_limit` before publishing).
@@ -109,7 +109,7 @@ The project is single-user for now, but RLS is enabled from day one so a teammat
 | # | What | Why it gates | Typical lead time |
 |---|---|---|---|
 | 1 | Convert each IG account to Business/Creator | Publishing API needs it | minutes |
-| 2 | Meta developer app with Instagram Login + `instagram_business_content_publish`; add yourself as app admin/tester | Own accounts can be used in Development mode without App Review | same day |
+| 2 | Meta developer app owned by the business portfolio, with Unified login (configuration ID) + `instagram_content_publish` | Own accounts can be used in Development mode without App Review | same day |
 | 3 | Meta Business Manager + ad account + `ads_management`/`ads_read` (system user token), Marketing API Limited Access tier | Creating campaigns in your own ad account | days |
 | 4 | **Attribution for iOS installs:** Meta SDK or an MMP (AppsFlyer/Adjust/Branch), SKAdNetwork IDs, App Store app registered in both ad platforms | App Promotion campaigns can't optimise without it. The FlashCards app has no attribution SDK yet | 1–3 days of iOS work |
 | 5 | TikTok for Developers app: Login Kit + Content Posting API; verify the media domain; **submit the audit** | Without the audit, direct posts are private and limited to a few users | ~2–4 weeks, often bounced once |

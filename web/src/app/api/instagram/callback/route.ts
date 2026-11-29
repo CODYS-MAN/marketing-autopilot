@@ -4,8 +4,9 @@ import { exchangeCode } from "@/lib/instagram";
 import { createAdminClient } from "@/lib/supabase/server";
 
 /**
- * Instagram OAuth callback. Runs server-side only: the long-lived token goes
+ * Meta login callback (Instagram API with Unified login). Runs server-side only: the token goes
  * straight into Supabase Vault via a service-role RPC and is never sent to the browser.
+ * Every Instagram account shared in the login dialog is connected (or reconnected).
  */
 export async function GET(request: NextRequest) {
   const back = (q: string) => {
@@ -25,51 +26,52 @@ export async function GET(request: NextRequest) {
 
   try {
     const ig = await exchangeCode(code);
-    if (ig.accountType && !["BUSINESS", "MEDIA_CREATOR", "CREATOR"].includes(ig.accountType.toUpperCase())) {
-      return back(`error=${encodeURIComponent(`@${ig.username} is a ${ig.accountType} account; switch it to Business or Creator`)}`);
-    }
     const admin = createAdminClient();
-    const { data: existing } = await admin
-      .from("accounts")
-      .select("id")
-      .eq("owner_id", user.id)
-      .eq("platform", "instagram")
-      .eq("remote_user_id", ig.igUserId)
-      .maybeSingle();
-    let accountId = existing?.id as string | undefined;
-    if (accountId) {
-      await admin.from("accounts").update({ handle: ig.username, account_type: ig.accountType }).eq("id", accountId);
-    } else {
-      const { data: created, error } = await admin
+    const handles: string[] = [];
+    for (const shared of ig.accounts) {
+      const { data: existing } = await admin
         .from("accounts")
-        .insert({
-          owner_id: user.id,
-          brand_id: brand.id,
-          platform: "instagram",
-          handle: ig.username,
-          remote_user_id: ig.igUserId,
-          account_type: ig.accountType,
-        })
         .select("id")
-        .single();
-      if (error) throw new Error(error.message);
-      accountId = created.id as string;
+        .eq("owner_id", user.id)
+        .eq("platform", "instagram")
+        .eq("remote_user_id", shared.igUserId)
+        .maybeSingle();
+      let accountId = existing?.id as string | undefined;
+      if (accountId) {
+        await admin.from("accounts").update({ handle: shared.username }).eq("id", accountId);
+      } else {
+        const { data: created, error } = await admin
+          .from("accounts")
+          .insert({
+            owner_id: user.id,
+            brand_id: brand.id,
+            platform: "instagram",
+            handle: shared.username,
+            remote_user_id: shared.igUserId,
+            account_type: "professional",
+          })
+          .select("id")
+          .single();
+        if (error) throw new Error(error.message);
+        accountId = created.id as string;
+      }
+      const { error: tokErr } = await admin.rpc("store_account_token", {
+        p_account_id: accountId,
+        p_token: ig.token,
+        p_expires_at: ig.expiresAt?.toISOString() ?? null,
+      });
+      if (tokErr) throw new Error(tokErr.message);
+      await admin.from("audit_log").insert({
+        owner_id: user.id,
+        actor: "user",
+        action: existing ? "account_reconnected" : "account_connected",
+        entity: "account",
+        entity_id: accountId,
+        data: { handle: shared.username },
+      });
+      handles.push(shared.username);
     }
-    const { error: tokErr } = await admin.rpc("store_account_token", {
-      p_account_id: accountId,
-      p_token: ig.token,
-      p_expires_at: ig.expiresAt.toISOString(),
-    });
-    if (tokErr) throw new Error(tokErr.message);
-    await admin.from("audit_log").insert({
-      owner_id: user.id,
-      actor: "user",
-      action: existing ? "account_reconnected" : "account_connected",
-      entity: "account",
-      entity_id: accountId,
-      data: { handle: ig.username },
-    });
-    return back(`connected=${encodeURIComponent(ig.username)}`);
+    return back(`connected=${encodeURIComponent(handles.join(", @"))}`);
   } catch (e) {
     return back(`error=${encodeURIComponent((e as Error).message)}`);
   }

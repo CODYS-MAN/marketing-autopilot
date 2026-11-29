@@ -8,7 +8,7 @@ const EnvSchema = z.object({
   CLAUDE_MASTER_MODEL: z.string().default("claude-opus-5-5"),
   /** Per-locale transcreation (high volume, cheaper). */
   CLAUDE_LOCALIZE_MODEL: z.string().default("claude-sonnet-5-5"),
-  IG_GRAPH_VERSION: z.string().default("v24.0"),
+  IG_GRAPH_VERSION: z.string().default("v27.0"),
   WORKER_ID: z.string().default(`worker-${process.pid}`),
   WORKER_POLL_MS: z.coerce.number().int().positive().default(5000),
   /** Signed Storage URL lifetime handed to Instagram for media fetches. */

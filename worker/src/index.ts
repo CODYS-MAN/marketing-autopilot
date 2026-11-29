@@ -53,8 +53,8 @@ await runLoop(db, {
         ctx,
       ),
     refresh_ig_tokens: async () => {
-      const r = await handleRefreshIgTokens(db, graph);
-      log.info("token refresh finished", r);
+      const r = await handleRefreshIgTokens(db);
+      log.info("token expiry check finished", r);
     },
   },
 });

@@ -1,6 +1,7 @@
 /**
- * Minimal Instagram Graph API client for "Instagram API with Instagram Login"
- * (graph.instagram.com). Only what the P1 publisher and token refresh need.
+ * Minimal Instagram Graph API client for "Instagram API with Unified login": the
+ * Business Integration System User token is used on graph.facebook.com with the
+ * Instagram account ID. Only what the P1 publisher needs.
  */
 
 export type ContainerStatusCode = "EXPIRED" | "ERROR" | "FINISHED" | "IN_PROGRESS" | "PUBLISHED";
@@ -29,7 +30,6 @@ export interface IgGraph {
   publish(userId: string, token: string, creationId: string): Promise<string>;
   getMedia(mediaId: string, token: string): Promise<{ id: string; permalink?: string }>;
   listRecentMedia(userId: string, token: string, limit: number): Promise<{ id: string; caption?: string; permalink?: string; timestamp?: string }[]>;
-  refreshToken(token: string): Promise<{ access_token: string; expires_in: number }>;
 }
 
 export class GraphApiError extends Error {
@@ -53,7 +53,7 @@ export class HttpIgGraph implements IgGraph {
   constructor(
     version: string,
     private readonly fetchImpl: FetchLike = fetch,
-    host = "https://graph.instagram.com",
+    host = "https://graph.facebook.com",
   ) {
     this.base = `${host}/${version}`;
   }
@@ -152,14 +152,6 @@ export class HttpIgGraph implements IgGraph {
       { fields: "id,caption,permalink,timestamp", limit: String(limit) },
     );
     return r.data ?? [];
-  }
-
-  async refreshToken(token: string) {
-    // Unversioned endpoint.
-    const url = new URL(this.base);
-    return this.request<{ access_token: string; expires_in: number }>("GET", `${url.origin}/refresh_access_token`, token, {
-      grant_type: "ig_refresh_token",
-    });
   }
 }
 

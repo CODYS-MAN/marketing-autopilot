@@ -1,0 +1,12 @@
+# Netlify site for the dashboard (the worker runs elsewhere).
+# Monorepo: the repo root is the base directory and this folder is the package directory,
+# so @ma/core resolves through the pnpm workspace. Netlify's Next.js runtime (OpenNext)
+# is picked up automatically. Server-side variables (SUPABASE_SERVICE_ROLE_KEY, META_*,
+# APP_URL, ALLOWED_EMAILS) are set on the Netlify site, not in this file.
+[build]
+  command = "pnpm --filter web build"
+  # Relative to the base directory (the repo root), not to this folder.
+  publish = "web/.next"
+
+[build.environment]
+  NODE_VERSION = "22"
