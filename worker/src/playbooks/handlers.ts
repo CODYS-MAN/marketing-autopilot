@@ -1,0 +1,323 @@
+import { randomUUID } from "node:crypto";
+import {
+  type Account,
+  type Brand,
+  type Brief,
+  carouselDocuments,
+  type GlossaryTermRow,
+  glossaryForLocale,
+  isMasterLocale,
+  type MediaItem,
+  type Playbook,
+  type PlaybookMedia,
+  playbookDueDate,
+  type Slide,
+  type SlideIssue,
+  type TemplateBuildOutput,
+} from "@ma/core";
+import type { StructuredStream } from "../claude";
+import { imageBlock } from "../claude";
+import { audit, type Db } from "../db";
+import { PermanentJobError } from "../generation";
+import { log } from "../log";
+import type { RenderedSlide, SlideRenderer } from "../render/renderer";
+import { buildTemplate, type DesignerModels, type ImageRef, refineTemplate, transcreateSlides, writeCandidates } from "./designer";
+
+export interface PlaybookDeps {
+  db: Db;
+  /** Lazy so a missing API key only fails the jobs that need Claude. */
+  claude: () => StructuredStream;
+  models: DesignerModels;
+  renderer: SlideRenderer;
+  /** Run the second "compare with the reference" template pass. */
+  refine: boolean;
+}
+
+/** Skip a scheduled run while this many earlier runs still wait for a pick. */
+const MAX_OPEN_RUNS = 3;
+const RECENT_FOR_DEDUPE = 15;
+
+async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>, what: string): Promise<T> {
+  const { data, error } = await p;
+  if (error) throw new Error(`${what}: ${error.message}`);
+  if (data === null) throw new PermanentJobError(`${what}: not found`);
+  return data;
+}
+
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+
+async function downloadImage(db: Db, m: PlaybookMedia, label: string): Promise<ImageRef> {
+  const { data, error } = await db.storage.from("media").download(m.path);
+  if (error || !data) throw new Error(`download ${m.path}: ${error?.message ?? "no data"}`);
+  const mime = (IMAGE_TYPES.has(m.mime) ? m.mime : "image/jpeg") as "image/jpeg";
+  return { label, block: imageBlock(mime, Buffer.from(await data.arrayBuffer())) };
+}
+
+async function uploadJpegs(db: Db, prefix: string, slides: RenderedSlide[]): Promise<MediaItem[]> {
+  const out: MediaItem[] = [];
+  for (const [i, s] of slides.entries()) {
+    const path = `${prefix}/${String(i + 1).padStart(2, "0")}.jpg`;
+    const { error } = await db.storage.from("media").upload(path, s.jpeg, { contentType: "image/jpeg", upsert: true });
+    if (error) throw new Error(`upload ${path}: ${error.message}`);
+    out.push({ path, mime: "image/jpeg", kind: "image" });
+  }
+  return out;
+}
+
+function overflowNotes(rendered: RenderedSlide[]): { slide: number; fields: string[] }[] {
+  return rendered.map((r, i) => ({ slide: i + 1, fields: r.overflow })).filter((o) => o.fields.length > 0);
+}
+
+// ---------------------------------------------------------------------------
+// build_template
+// ---------------------------------------------------------------------------
+
+export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playbook_id: string }): Promise<void> {
+  const { db } = deps;
+  const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
+  if (pb.template_status !== "building") {
+    log.info("playbook not waiting for a template build; skipping", { playbook: pb.id, status: pb.template_status });
+    return;
+  }
+  if (pb.reference_media.length === 0) throw new PermanentJobError("Add reference slides before building a template");
+  const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
+  const { data: accounts } = await db.from("accounts").select("handle").in("id", pb.target_account_ids).limit(1);
+  const handle = (accounts?.[0] as { handle?: string } | undefined)?.handle ?? brand.name.toLowerCase().replace(/\s+/g, "");
+
+  const references: ImageRef[] = [];
+  for (const [i, m] of pb.reference_media.entries()) references.push(await downloadImage(db, m, `Reference slide ${i + 1}:`));
+
+  const call = deps.claude();
+  const input = { brand, playbookPrompt: pb.prompt, references, note: pb.template_note, previous: pb.template };
+  const renderBuild = (out: TemplateBuildOutput) => deps.renderer.render(carouselDocuments(out.template, out.sample_slides, { handle, brand: brand.name }));
+
+  let { output, issues } = await buildTemplate(call, deps.models, input);
+  let rendered = await renderBuild(output);
+  if (deps.refine) {
+    const refined = await refineTemplate(call, deps.models, {
+      ...input,
+      current: output,
+      rendered: rendered.map((r, i) => ({ label: `Rendered slide ${i + 1}:`, block: imageBlock("image/jpeg", r.jpeg) })),
+      overflow: overflowNotes(rendered),
+    });
+    // Keep the refinement unless it broke something the first pass had right.
+    if (refined.issues.length <= issues.length) {
+      output = refined.output;
+      issues = refined.issues;
+      rendered = await renderBuild(output);
+    }
+  }
+
+  const stamp = Date.now();
+  const sample = await uploadJpegs(db, `${pb.owner_id}/playbooks/${pb.id}/sample/${stamp}`, rendered);
+  const warnings = [
+    ...issues.map((i) => i.message),
+    ...overflowNotes(rendered).map((o) => `Sample slide ${o.slide}: text doesn't fit in ${o.fields.join(", ")}`),
+  ];
+  const { error } = await db
+    .from("playbooks")
+    .update({
+      template: output.template,
+      template_sample: sample.map(({ path, mime }) => ({ path, mime })),
+      template_status: "ready",
+      template_error: warnings.length ? `Warnings: ${warnings.join(" · ")}` : null,
+      template_note: null,
+    })
+    .eq("id", pb.id)
+    .eq("template_status", "building");
+  if (error) throw new Error(`save template: ${error.message}`);
+
+  // Old sample renders are no longer shown anywhere.
+  const old = pb.template_sample.map((m) => m.path);
+  if (old.length) await db.storage.from("media").remove(old);
+  await audit(db, { owner_id: pb.owner_id, action: "template_built", entity: "playbook", entity_id: pb.id, data: { warnings: warnings.length } });
+}
+
+// ---------------------------------------------------------------------------
+// generate_playbook_posts
+// ---------------------------------------------------------------------------
+
+export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: { playbook_id: string; run_key: string }): Promise<void> {
+  const { db } = deps;
+  const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
+  if (!pb.template || pb.template_status !== "approved") throw new PermanentJobError("Approve the playbook's template first");
+  const template = pb.template;
+  const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
+  const glossary = await must<GlossaryTermRow[]>(db.from("glossary_terms").select("*").eq("brand_id", brand.id), "load glossary");
+  const accounts = (
+    await must<Account[]>(db.from("accounts").select("*").eq("owner_id", pb.owner_id).in("id", pb.target_account_ids), "load accounts")
+  ).filter((a) => a.status !== "disconnected");
+  if (accounts.length === 0) throw new PermanentJobError("Pick at least one account for this playbook");
+
+  // 1. Candidate slide content (one Claude call), persisted as briefs so a retry continues from here.
+  let briefs = await must<Brief[]>(
+    db.from("briefs").select("*").eq("candidate_group", payload.run_key).order("created_at"),
+    "load run briefs",
+  );
+  if (briefs.length === 0) {
+    const recent = await must<{ title: string; notes: string }[]>(
+      db.from("briefs").select("title, notes").eq("playbook_id", pb.id).order("created_at", { ascending: false }).limit(RECENT_FOR_DEDUPE),
+      "load recent briefs",
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    const { output, issues } = await writeCandidates(deps.claude(), deps.models, {
+      brand,
+      glossary: glossaryForLocale(glossary, "en-US"),
+      playbookPrompt: pb.prompt,
+      template,
+      count: pb.candidates_per_run,
+      date: today,
+      recent: recent.map((r) => ({ title: r.title, angle: r.notes.split("\n")[0] ?? "" })),
+    });
+    if (issues.length) log.warn("candidates still have issues", { playbook: pb.id, issues });
+    const rows = output.candidates.map((c) => ({
+      id: randomUUID(),
+      owner_id: pb.owner_id,
+      brand_id: pb.brand_id,
+      mode: "playbook",
+      playbook_id: pb.id,
+      candidate_group: payload.run_key,
+      title: c.title,
+      notes: c.angle,
+      slides: c.slides,
+      media: [],
+      media_kind: "carousel",
+      target_account_ids: accounts.map((a) => a.id),
+      status: "generating",
+    }));
+    briefs = await must<Brief[]>(db.from("briefs").insert(rows).select("*"), "create candidate briefs");
+  }
+
+  // 2. Render each candidate per locale, then hand it to the caption pipeline.
+  const locales = [...new Set(accounts.map((a) => a.locale))];
+  const handleFor = (locale: string) => accounts.find((a) => a.locale === locale)?.handle ?? "";
+  for (const brief of briefs) {
+    if (brief.status !== "generating" || !brief.slides) continue;
+    const localeMedia: Record<string, MediaItem[]> = { ...brief.locale_media };
+    const warnings: string[] = [];
+    for (const locale of locales) {
+      if (localeMedia[locale]?.length) continue;
+      let slides: Slide[] = brief.slides;
+      if (!isMasterLocale(locale)) {
+        const t = await transcreateSlides(deps.claude(), deps.models, {
+          brand,
+          glossary: glossaryForLocale(glossary, locale),
+          template,
+          locale,
+          master: brief.slides,
+        });
+        slides = t.slides;
+        warnings.push(...t.issues.map((i: SlideIssue) => `${locale}: ${i.message}`));
+        if (t.notes) warnings.push(`${locale} translator note: ${t.notes}`);
+      }
+      const rendered = await deps.renderer.render(carouselDocuments(template, slides, { handle: handleFor(locale), brand: brand.name }));
+      for (const o of overflowNotes(rendered)) warnings.push(`${locale} slide ${o.slide}: text doesn't fit in ${o.fields.join(", ")}`);
+      localeMedia[locale] = await uploadJpegs(db, `${pb.owner_id}/${brief.id}/${locale}`, rendered);
+      // Save progress per locale so a retry doesn't redo finished renders.
+      await must(db.from("briefs").update({ locale_media: localeMedia }).eq("id", brief.id).select("id").single(), "save locale media");
+    }
+    const masterLocale = locales.find(isMasterLocale) ?? locales[0]!;
+    const notes = warnings.length ? `${brief.notes}\n\nSlide warnings: ${warnings.join(" · ")}` : brief.notes;
+    await must(
+      db.from("briefs").update({ media: localeMedia[masterLocale], locale_media: localeMedia, notes }).eq("id", brief.id).select("id").single(),
+      "save rendered slides",
+    );
+    const { error } = await db
+      .from("jobs")
+      .insert({ owner_id: pb.owner_id, type: "generate_captions", payload: { brief_id: brief.id }, max_attempts: 3, dedupe_key: `captions:${brief.id}` });
+    if (error && !error.message.includes("duplicate key")) throw new Error(`enqueue captions: ${error.message}`);
+  }
+
+  await db.from("playbooks").update({ last_error: null }).eq("id", pb.id);
+  await audit(db, {
+    owner_id: pb.owner_id,
+    action: "playbook_candidates_generated",
+    entity: "playbook",
+    entity_id: pb.id,
+    data: { run_key: payload.run_key, candidates: briefs.length },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// run_playbooks (scheduler tick, every 15 min)
+// ---------------------------------------------------------------------------
+
+type BriefWithStatuses = { candidate_group: string | null; status: string; variants: { status: string }[] };
+
+/** Runs that still wait for the reviewer to pick a candidate. */
+export function openRunCount(briefs: BriefWithStatuses[]): number {
+  const groups = new Map<string, BriefWithStatuses[]>();
+  for (const b of briefs) {
+    if (!b.candidate_group) continue;
+    groups.set(b.candidate_group, [...(groups.get(b.candidate_group) ?? []), b]);
+  }
+  let open = 0;
+  for (const list of groups.values()) {
+    const statuses = list.flatMap((b) => b.variants.map((v) => v.status));
+    const picked = statuses.some((s) => ["approved", "scheduled", "publishing", "published"].includes(s));
+    const waiting = list.some((b) => b.status === "generating") || statuses.some((s) => s === "pending_review" || s === "draft");
+    if (!picked && waiting) open++;
+  }
+  return open;
+}
+
+export async function handleRunPlaybooks(db: Db, now: Date = new Date()): Promise<{ started: number; skipped: number }> {
+  const playbooks = await must<Playbook[]>(
+    db.from("playbooks").select("*").eq("active", true).eq("template_status", "approved"),
+    "load playbooks",
+  );
+  let started = 0;
+  let skipped = 0;
+  for (const pb of playbooks) {
+    const due = playbookDueDate(pb, now);
+    if (!due) continue;
+    // Claim the day first so overlapping ticks can't start it twice.
+    const { data: claimed } = await db
+      .from("playbooks")
+      .update({ last_run_on: due })
+      .eq("id", pb.id)
+      .or(`last_run_on.is.null,last_run_on.lt.${due}`)
+      .select("id")
+      .maybeSingle();
+    if (!claimed) continue;
+
+    const since = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+    const recent = await must<BriefWithStatuses[]>(
+      db.from("briefs").select("candidate_group, status, variants(status)").eq("playbook_id", pb.id).gte("created_at", since),
+      "load recent runs",
+    );
+    if (openRunCount(recent) >= MAX_OPEN_RUNS) {
+      skipped++;
+      await db
+        .from("playbooks")
+        .update({ last_error: `Skipped ${due}: ${MAX_OPEN_RUNS} earlier runs are still waiting for you to pick a candidate.` })
+        .eq("id", pb.id);
+      continue;
+    }
+    const { error } = await db.from("jobs").insert({
+      owner_id: pb.owner_id,
+      type: "generate_playbook_posts",
+      payload: { playbook_id: pb.id, run_key: randomUUID() },
+      max_attempts: 3,
+      dedupe_key: `playbook:${pb.id}:${due}`,
+    });
+    if (error && !error.message.includes("duplicate key")) throw new Error(`enqueue run: ${error.message}`);
+    started++;
+    await audit(db, { owner_id: pb.owner_id, action: "playbook_run_started", entity: "playbook", entity_id: pb.id, data: { date: due } });
+  }
+  return { started, skipped };
+}
+
+/** Called when a playbook job has exhausted its retries. */
+export async function markPlaybookJobFailed(db: Db, type: string, payload: Record<string, unknown>, message: string) {
+  if (typeof payload.playbook_id !== "string") return;
+  if (type === "build_template") {
+    await db.from("playbooks").update({ template_status: "failed", template_error: message }).eq("id", payload.playbook_id).eq("template_status", "building");
+  }
+  if (type === "generate_playbook_posts") {
+    await db.from("playbooks").update({ last_error: `Run failed: ${message}` }).eq("id", payload.playbook_id);
+    if (typeof payload.run_key === "string") {
+      await db.from("briefs").update({ status: "failed", error: message }).eq("candidate_group", payload.run_key).eq("status", "generating");
+    }
+  }
+}

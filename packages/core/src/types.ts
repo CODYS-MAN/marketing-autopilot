@@ -1,3 +1,4 @@
+import type { Slide } from "./playbook";
 import type { PostingSlot } from "./slotting";
 import type { VariantStatus } from "./status";
 
@@ -62,7 +63,7 @@ export interface Brief {
   id: string;
   owner_id: string;
   brand_id: string;
-  mode: "upload";
+  mode: "upload" | "playbook";
   title: string;
   notes: string;
   media: MediaItem[];
@@ -71,6 +72,13 @@ export interface Brief {
   master: { caption: string; hashtags: string[]; notes?: string } | null;
   status: BriefStatus;
   error: string | null;
+  /** Set on briefs a playbook generated; the candidates of one run share candidate_group. */
+  playbook_id: string | null;
+  candidate_group: string | null;
+  /** English master slide content (playbook briefs). */
+  slides: Slide[] | null;
+  /** Rendered slides per locale (playbook briefs); variants of that locale post these. */
+  locale_media: Record<string, MediaItem[]>;
   created_at: string;
 }
 
@@ -102,13 +110,24 @@ export interface Variant {
   updated_at: string;
 }
 
-export type JobType = "generate_captions" | "regenerate_variant" | "publish_variant" | "refresh_ig_tokens";
+export type JobType =
+  | "generate_captions"
+  | "regenerate_variant"
+  | "publish_variant"
+  | "refresh_ig_tokens"
+  | "build_template"
+  | "generate_playbook_posts"
+  | "run_playbooks";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
   regenerate_variant: { variant_id: string; note?: string };
   publish_variant: { variant_id: string };
   refresh_ig_tokens: Record<string, never>;
+  build_template: { playbook_id: string };
+  /** run_key doubles as the candidate_group of the briefs this run creates. */
+  generate_playbook_posts: { playbook_id: string; run_key: string };
+  run_playbooks: Record<string, never>;
 }
 
 export interface Job<T extends JobType = JobType> {

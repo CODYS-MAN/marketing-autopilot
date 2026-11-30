@@ -1,0 +1,320 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import {
+  BUILTIN_PLACEHOLDERS,
+  type Brand,
+  type CandidatesOutput,
+  CandidatesOutputSchema,
+  CAROUSEL_MAX_SLIDES,
+  type CarouselTemplate,
+  type GlossaryTerm,
+  SLIDE_HEIGHT,
+  SLIDE_WIDTH,
+  type Slide,
+  type SlideIssue,
+  SlidesTranslationSchema,
+  slidesText,
+  type TemplateBuildOutput,
+  TemplateBuildOutputSchema,
+  applyTranslation,
+  validateSlides,
+  validateTemplate,
+} from "@ma/core";
+import type { z } from "zod";
+import type { StructuredStream } from "../claude";
+
+export interface DesignerModels {
+  /** Templates and slide copy. */
+  master: string;
+  /** Per-locale slide transcreation. */
+  localize: string;
+}
+
+export interface ImageRef {
+  label: string;
+  block: Anthropic.ImageBlockParam;
+}
+
+type BrandFacts = Pick<Brand, "name" | "product_facts" | "voice" | "banned_claims" | "cta" | "app_store_url">;
+
+function brandBlock(b: BrandFacts): string {
+  return `<brand name="${b.name}">
+<product_facts>
+${b.product_facts || "(not provided)"}
+</product_facts>
+<voice>
+${b.voice || "(not provided)"}
+</voice>
+<call_to_action>${b.cta || "(not provided)"}</call_to_action>
+<banned_claims>${b.banned_claims.length ? b.banned_claims.map((c) => `"${c}"`).join(", ") : "(none)"}</banned_claims>
+</brand>`;
+}
+
+function glossaryBlock(glossary: GlossaryTerm[]): string {
+  if (glossary.length === 0) return "(none)";
+  return glossary
+    .map((g) => (g.translation ? `- "${g.term}" → always "${g.translation}"` : `- "${g.term}" → never translate; keep exactly as written`))
+    .join("\n");
+}
+
+function issuesText(issues: SlideIssue[]): string {
+  return issues.map((i) => `- ${i.message}`).join("\n");
+}
+
+/** Call, validate, and feed problems back until the output is clean (or attempts run out). */
+async function validatedCall<T extends z.ZodType>(
+  call: StructuredStream,
+  req: { model: string; system: string; first: Anthropic.MessageParam; schema: T; effort?: "medium" | "high" },
+  check: (out: z.infer<T>) => SlideIssue[],
+  maxAttempts = 3,
+): Promise<{ output: z.infer<T>; issues: SlideIssue[] }> {
+  const messages: Anthropic.MessageParam[] = [req.first];
+  let output!: z.infer<T>;
+  let issues: SlideIssue[] = [];
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    output = await call({ model: req.model, system: req.system, messages: [...messages], schema: req.schema, effort: req.effort });
+    issues = check(output);
+    if (issues.length === 0) break;
+    messages.push({ role: "assistant", content: JSON.stringify(output) });
+    messages.push({ role: "user", content: `That output has these problems:\n${issuesText(issues)}\n\nReturn the complete corrected output.` });
+  }
+  return { output, issues };
+}
+
+// ---------------------------------------------------------------------------
+// Template from a reference carousel
+// ---------------------------------------------------------------------------
+
+export function templateSystemPrompt(brand: BrandFacts): string {
+  return `You are a senior social media designer. You turn a reference Instagram carousel into a reusable HTML/CSS slide template for ${brand.name}, so new carousels can be made in the same visual style every day. A human approves the template before it is used.
+
+${brandBlock(brand)}
+
+<template_contract>
+- Every slide is the element <div class="slide">, exactly ${SLIDE_WIDTH}×${SLIDE_HEIGHT} px (Instagram 4:5). A layout's "html" is the inner HTML of that div. Put all styling in "css"; you may style .slide itself.
+- Text reaches a slide only through {{field}} placeholders. Make each placeholder the only content of its own element, e.g. <h1 class="title">{{headline}}</h1>. That element is the text box: give it a fixed width and a fixed or maximum height. The renderer shrinks a box's font size (down to 70%) until the text fits, and flags text that still doesn't.
+- Built-in placeholders, usable in any layout: ${BUILTIN_PLACEHOLDERS.map((p) => `{{${p}}}`).join(", ")} ({{handle}} renders as @handle).
+- Writers can wrap words in [[double brackets]] to emphasise them; they render as <span class="hl">…</span>. Style .hl to match how the reference emphasises words (colour, marker background, underline, weight).
+- Fonts: Google Fonts only, listed in "fonts" as "Family:wght@400;700" entries. Pick the closest match to each typeface in the reference.
+- Static HTML and CSS only: no <script>, no external images or URLs. Build decorations with CSS (shapes, gradients, borders, shadows), inline SVG, or emoji.
+- 3–6 layouts: at least one "hook" (first slide), one "body" (middle slides) and one "cta" (last slide). Mirror the kinds of slides the reference uses (e.g. numbered tip, list, quote, before/after, big statement).
+- Field max_chars: how many characters fit at the designed font size. Calibrate them honestly; writers will be held to them.
+- slide_count: based on the reference's length, between 2 and ${CAROUSEL_MAX_SLIDES}.
+- sample_slides: one complete example carousel for ${brand.name} that follows the playbook brief and shows off the layouts.
+</template_contract>
+
+<matching>
+Match the reference's look closely: background colours or gradients, typography (typefaces, weights, sizes, case, letter-spacing, line-height), alignment, margins and grid, how emphasis is drawn, slide numbers or progress markers, where the handle or branding sits, and decorative elements. Base every choice on the reference; where it shows nothing, stay simple and consistent with what it does show. Do not copy the reference's words, logos, photos, people or brand names; all text comes from fields.
+</matching>`;
+}
+
+export interface TemplateBuildInput {
+  brand: BrandFacts;
+  playbookPrompt: string;
+  references: ImageRef[];
+  note?: string | null;
+  previous?: CarouselTemplate | null;
+}
+
+function checkBuild(out: TemplateBuildOutput, brand: BrandFacts): SlideIssue[] {
+  const issues = validateTemplate(out.template);
+  if (issues.length) return issues;
+  return validateSlides(out.template, out.sample_slides, { bannedClaims: brand.banned_claims, glossary: [] }).map((i) => ({
+    ...i,
+    message: `sample_slides: ${i.message}`,
+  }));
+}
+
+export async function buildTemplate(call: StructuredStream, models: DesignerModels, input: TemplateBuildInput) {
+  const content: Anthropic.ContentBlockParam[] = [];
+  for (const r of input.references) {
+    content.push({ type: "text", text: r.label }, r.block);
+  }
+  content.push({
+    type: "text",
+    text: `The images above are the reference carousel, in order (${input.references.length} slides).
+
+<playbook_brief>
+${input.playbookPrompt || "(none)"}
+</playbook_brief>
+${input.previous ? `\n<previous_template>\n${JSON.stringify(input.previous)}\n</previous_template>` : ""}
+${input.note ? `\n<reviewer_note>${input.note}</reviewer_note>\nThe reviewer saw the previous template and asked for the change above. Keep what they didn't mention.` : ""}
+
+Build the template and the sample carousel.`,
+  });
+  return validatedCall(
+    call,
+    { model: models.master, system: templateSystemPrompt(input.brand), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
+    (out) => checkBuild(out, input.brand),
+  );
+}
+
+export interface TemplateRefineInput extends TemplateBuildInput {
+  current: TemplateBuildOutput;
+  rendered: ImageRef[];
+  /** Fields that still overflowed, per rendered slide (1-based). */
+  overflow: { slide: number; fields: string[] }[];
+}
+
+/** Second pass: Claude sees its template rendered next to the reference and corrects it. */
+export async function refineTemplate(call: StructuredStream, models: DesignerModels, input: TemplateRefineInput) {
+  const content: Anthropic.ContentBlockParam[] = [{ type: "text", text: "Reference carousel:" }];
+  for (const r of input.references) content.push({ type: "text", text: r.label }, r.block);
+  content.push({ type: "text", text: "Your template, rendered by headless Chrome with your sample slides:" });
+  for (const r of input.rendered) content.push({ type: "text", text: r.label }, r.block);
+  const overflow = input.overflow.filter((o) => o.fields.length);
+  content.push({
+    type: "text",
+    text: `<current_output>
+${JSON.stringify(input.current)}
+</current_output>
+${overflow.length ? `\nText that did not fit even after shrinking: ${overflow.map((o) => `slide ${o.slide}: ${o.fields.join(", ")}`).join("; ")}.` : ""}
+<playbook_brief>
+${input.playbookPrompt || "(none)"}
+</playbook_brief>
+${input.note ? `<reviewer_note>${input.note}</reviewer_note>` : ""}
+
+Compare your rendered slides with the reference, slide by slide: layout and spacing, font sizes and weights, colours, alignment, emphasis, decorations, and anything cut off or overflowing. Fix every visible difference in the template (adjust max_chars if boxes are smaller or larger than you assumed), and return the complete corrected template and sample slides.`,
+  });
+  return validatedCall(
+    call,
+    { model: models.master, system: templateSystemPrompt(input.brand), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
+    (out) => checkBuild(out, input.brand),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Daily candidates
+// ---------------------------------------------------------------------------
+
+export function templateGuide(t: CarouselTemplate): string {
+  return `<template style="${t.style_summary.replace(/"/g, "'")}">
+Slides per carousel: ${t.slide_count.min}–${Math.min(t.slide_count.max, CAROUSEL_MAX_SLIDES)}. The first slide uses a "hook" layout, the last a "cta" layout, the rest "body" layouts.
+${t.layouts
+  .map(
+    (l) => `<layout name="${l.name}" role="${l.role}">
+${l.description}
+${l.fields.map((f) => `- ${f.name} (at most ${f.max_chars} characters): ${f.description}`).join("\n")}
+</layout>`,
+  )
+  .join("\n")}
+</template>`;
+}
+
+export function candidatesSystemPrompt(brand: BrandFacts, glossary: GlossaryTerm[], playbookPrompt: string, t: CarouselTemplate): string {
+  return `You write Instagram carousels for ${brand.name}. Each day you propose several candidate carousels; a human picks one and approves it before anything is posted.
+
+${brandBlock(brand)}
+
+<playbook_brief>
+${playbookPrompt || "(none)"}
+</playbook_brief>
+
+${templateGuide(t)}
+
+<rules>
+- Only state things supported by the product facts. Never use the banned claims, in any wording.
+- Write every field in English (en-US); other languages are made from it later.
+- Stay within each field's character limit; short, punchy slide text reads best.
+- Emphasise one or two key words per slide with [[double brackets]] where it helps; never the whole text.
+- No hashtags, links or emoji-only fields on slides. The last slide carries the call to action.
+- The first slide must stop the scroll: a specific promise, question or surprising fact.
+</rules>
+
+<glossary>
+${glossaryBlock(glossary)}
+</glossary>`;
+}
+
+export interface CandidatesInput {
+  brand: BrandFacts;
+  glossary: GlossaryTerm[];
+  playbookPrompt: string;
+  template: CarouselTemplate;
+  count: number;
+  date: string;
+  /** Recent posts from this playbook, to avoid repeats. */
+  recent: { title: string; angle: string }[];
+}
+
+export async function writeCandidates(call: StructuredStream, models: DesignerModels, input: CandidatesInput) {
+  const first: Anthropic.MessageParam = {
+    role: "user",
+    content: `Write ${input.count} candidate carousel${input.count === 1 ? "" : "s"} for ${input.date}. Each candidate takes a clearly different angle or topic, so the reviewer has a real choice.
+${
+  input.recent.length
+    ? `\nRecent carousels from this playbook (don't repeat their topic or hook):\n${input.recent.map((r) => `- ${r.title}: ${r.angle}`).join("\n")}\n`
+    : ""
+}`,
+  };
+  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary };
+  return validatedCall(
+    call,
+    {
+      model: models.master,
+      system: candidatesSystemPrompt(input.brand, input.glossary, input.playbookPrompt, input.template),
+      first,
+      schema: CandidatesOutputSchema,
+      effort: "high",
+    },
+    (out: CandidatesOutput) => {
+      const issues: SlideIssue[] = [];
+      if (out.candidates.length !== input.count) issues.push({ code: "count", message: `Return exactly ${input.count} candidates.` });
+      out.candidates.forEach((c, i) =>
+        validateSlides(input.template, c.slides, rules).forEach((x) => issues.push({ ...x, message: `Candidate ${i + 1}: ${x.message}` })),
+      );
+      return issues;
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Slide transcreation
+// ---------------------------------------------------------------------------
+
+export interface TranscreateSlidesInput {
+  brand: BrandFacts;
+  glossary: GlossaryTerm[];
+  template: CarouselTemplate;
+  locale: string;
+  master: Slide[];
+}
+
+/** Room translations get over max_chars; the renderer shrinks text a little to fit. */
+const TRANSLATION_SLACK = 1.15;
+
+export async function transcreateSlides(call: StructuredStream, models: DesignerModels, input: TranscreateSlidesInput) {
+  const limits = new Map(input.template.layouts.map((l) => [l.name, new Map(l.fields.map((f) => [f.name, f.max_chars]))]));
+  const source = input.master.map((s, i) => ({
+    slide: i + 1,
+    fields: s.fields.map((f) => ({ name: f.name, max_chars: limits.get(s.layout)?.get(f.name) ?? 100, value: f.value })),
+  }));
+  const system = `You transcreate Instagram carousel slides for ${input.brand.name}. A human reviews them before posting.
+
+${brandBlock(input.brand)}
+
+<glossary>
+${glossaryBlock(input.glossary)}
+</glossary>`;
+  const first: Anthropic.MessageParam = {
+    role: "user",
+    content: `Transcreate these slides for the ${input.locale} audience. Keep the meaning, hook and call to action, but make it read as if a native ${input.locale} creator wrote it. Follow the glossary exactly. Keep [[double brackets]] around the equivalent emphasised words. Stay within each field's max_chars. Return the same number of slides with the same field names.
+
+<slides locale="en-US">
+${JSON.stringify(source, null, 1)}
+</slides>`,
+  };
+  const { output, issues } = await validatedCall(
+    call,
+    { model: models.localize, system, first, schema: SlidesTranslationSchema, effort: "medium" },
+    (out) => {
+      if (out.slides.length !== input.master.length) return [{ code: "count", message: `Return exactly ${input.master.length} slides.` }];
+      return validateSlides(input.template, applyTranslation(input.master, out), {
+        bannedClaims: input.brand.banned_claims,
+        glossary: input.glossary,
+        sourceText: slidesText(input.master),
+        maxCharsSlack: TRANSLATION_SLACK,
+      });
+    },
+  );
+  return { slides: applyTranslation(input.master, output), notes: output.notes, issues };
+}

@@ -51,7 +51,10 @@ First customer: Flashblock (iOS, App Store install goal). The design stays multi
   - IG: up to 2,200 characters and up to 30 hashtags, with hashtags tuned per locale.
   - TikTok: a short caption plus searchable keywords.
   - Structured JSON output is checked against a schema.
-- **Carousels:** Claude writes slide JSON for each locale. The slides are rendered from HTML templates by Playwright as 1080×1350 PNGs: up to 10 slides for IG, and TikTok photo mode for TikTok.
+- **Carousels (playbooks, built):** a playbook is a system prompt plus a reference carousel, a target account list, and a schedule.
+  - *Template:* Claude (Opus, with the reference slides as images) writes an HTML/CSS slide template with `{{field}}` placeholders (layouts with roles hook/body/cta and per-field character limits), renders a sample with headless Chrome, then compares the render with the reference and corrects it. The user approves the template once.
+  - *Runs:* on the playbook's days and time (pg_cron tick every 15 min → `run_playbooks`), Claude writes N candidate carousels as slide JSON in English. Each is transcreated per locale (Sonnet), rendered to 1080×1350 JPEGs (text shrinks to fit; overflow is flagged), and passed to the caption pipeline. Candidates of one run share a posting slot; picking one in review approves it and rejects the others. A run is skipped while 3 earlier runs still wait for a pick.
+  - Code: `packages/core/src/playbook.ts` (template format, filling, validation, scheduling), `worker/src/playbooks/`, `worker/src/render/renderer.ts`, `web/src/app/(dash)/playbooks/`.
 - **Videos (brag pipeline):** the worker runs the Claude Agent SDK with the brag skill installed. It works headless, takes the brief plus brand kit as input, and outputs **1080×1920, 15–30 s** video (the current brag outputs are 1920×1080 and need a vertical preset).
   - Localization is cheap: the render keeps on-screen text in one layer of strings, so each locale swaps the strings and re-renders frames without re-planning. Music and motion are shared across locales.
   - Every variant gets its own cover frame.

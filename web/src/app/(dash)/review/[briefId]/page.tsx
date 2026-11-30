@@ -2,7 +2,8 @@ import { type Account, type Brief, formatInAccountTz, toLocalInputValue, type Va
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { requireBrand } from "@/lib/auth";
-import { ApproveAllButton, VariantCard } from "./variant-card";
+import Link from "next/link";
+import { ApproveAllButton, PickCandidateButton, VariantCard } from "./variant-card";
 
 export default async function BriefReview({ params }: PageProps<"/review/[briefId]">) {
   const { briefId } = await params;
@@ -18,12 +19,23 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
   const { data: accounts } = await supabase.from("accounts").select("*").in("id", brief.target_account_ids).returns<Account[]>();
   const byId = new Map((accounts ?? []).map((a) => [a.id, a]));
 
+  // Playbook candidates: the other candidates of the same run, and slides per locale.
+  const { data: siblings } = brief.candidate_group
+    ? await supabase.from("briefs").select("id, title").eq("candidate_group", brief.candidate_group).order("created_at")
+    : { data: null };
+  const { data: playbook } = brief.playbook_id
+    ? await supabase.from("playbooks").select("id, name").eq("id", brief.playbook_id).maybeSingle()
+    : { data: null };
+  const localeMedia = Object.entries(brief.locale_media ?? {}).filter(([, m]) => m.length > 0);
+  const rows: { label: string | null; media: Brief["media"] }[] =
+    localeMedia.length > 1 ? localeMedia.map(([locale, media]) => ({ label: locale, media })) : [{ label: null, media: brief.media }];
+
   // Short-lived signed URLs for previews (RLS: only the owner's folder).
-  const paths = brief.media.map((m) => m.path);
+  const paths = [...new Set(rows.flatMap((r) => r.media.map((m) => m.path)))];
   const { data: signed } = paths.length
     ? await supabase.storage.from("media").createSignedUrls(paths, 3600)
-    : { data: [] as { signedUrl: string }[] };
-  const previews = brief.media.map((m, i) => ({ ...m, url: signed?.[i]?.signedUrl ?? "" }));
+    : { data: [] as { path: string | null; signedUrl: string }[] };
+  const urlOf = (path: string) => signed?.find((x) => x.path === path)?.signedUrl ?? "";
 
   const list = variants ?? [];
   const busy = brief.status === "generating" || list.some((v) => v.status === "draft" || v.status === "publishing");
@@ -34,6 +46,11 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
       {busy && <AutoRefresh />}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
+          {playbook && (
+            <Link href={`/playbooks/${playbook.id}`} className="text-sm text-zinc-500 hover:underline">
+              ← {playbook.name}
+            </Link>
+          )}
           <h1 className="text-lg font-semibold">{brief.title || "Untitled brief"}</h1>
           <p className="text-sm text-zinc-500">
             {brief.media_kind} · {list.length} variant{list.length === 1 ? "" : "s"}
@@ -41,21 +58,41 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
           </p>
           {brief.status === "failed" && <p className="mt-1 text-sm text-red-600">Generation failed: {brief.error}</p>}
         </div>
-        {pending > 0 && <ApproveAllButton briefId={brief.id} count={pending} />}
+        {pending > 0 && (brief.candidate_group ? <PickCandidateButton briefId={brief.id} /> : <ApproveAllButton briefId={brief.id} count={pending} />)}
       </div>
 
-      <div className="card">
-        <div className="flex gap-3 overflow-x-auto">
-          {previews.map((m) =>
-            m.kind === "video" ? (
-              <video key={m.path} src={m.url} controls className="h-64 rounded bg-black" />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={m.path} src={m.url} alt="" className="h-64 rounded object-cover" />
-            ),
-          )}
+      {siblings && siblings.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-zinc-500">Candidates from this run:</span>
+          {siblings.map((s, i) => (
+            <Link
+              key={s.id}
+              href={`/review/${s.id}`}
+              className={`rounded px-2 py-0.5 ${s.id === brief.id ? "bg-indigo-600 text-white" : "bg-zinc-100 hover:bg-zinc-200"}`}
+            >
+              {i + 1}. {s.title || "Untitled"}
+            </Link>
+          ))}
         </div>
-        {brief.notes && <p className="mt-3 text-sm text-zinc-600">Notes: {brief.notes}</p>}
+      )}
+
+      <div className="card space-y-3">
+        {rows.map((row) => (
+          <div key={row.label ?? "media"}>
+            {row.label && <div className="mb-1 text-xs font-medium text-zinc-500">{row.label}</div>}
+            <div className="flex gap-3 overflow-x-auto">
+              {row.media.map((m) =>
+                m.kind === "video" ? (
+                  <video key={m.path} src={urlOf(m.path)} controls className="h-64 rounded bg-black" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={m.path} src={urlOf(m.path)} alt="" className="h-64 rounded object-cover" />
+                ),
+              )}
+            </div>
+          </div>
+        ))}
+        {brief.notes && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-600">Notes: {brief.notes}</p>}
         {brief.master && (
           <details className="mt-2 text-sm">
             <summary className="cursor-pointer text-zinc-500">English master</summary>

@@ -18,6 +18,10 @@ const EnvSchema = z.object({
   SLOT_MIN_GAP_MINUTES: z.coerce.number().int().positive().default(60),
   /** Set to "1" to run the full flow without calling Instagram (logs instead). */
   IG_DRY_RUN: z.enum(["0", "1"]).default("0"),
+  /** Chrome/Chromium used to render carousel slides. Default: the installed Google Chrome. */
+  CHROME_PATH: z.string().optional(),
+  /** "0" skips the second template pass (Claude compares its rendered template with the reference). */
+  PLAYBOOK_REFINE: z.enum(["0", "1"]).default("1"),
 });
 
 export type WorkerEnv = z.infer<typeof EnvSchema>;

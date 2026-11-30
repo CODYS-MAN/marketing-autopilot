@@ -167,3 +167,49 @@ export async function rejectVariant(_prev: ActionResult, form: FormData) {
 export async function unscheduleVariant(_prev: ActionResult, form: FormData) {
   return simpleTransition(form, "pending_review", "variant_unscheduled");
 }
+
+/**
+ * Pick one candidate of a playbook run: approve all its variants (every account/locale)
+ * and reject the other candidates' variants that are still waiting for review.
+ */
+export async function pickCandidate(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  try {
+    const ctx = await requireBrand();
+    const briefId = z.string().uuid().parse(form.get("brief_id"));
+    const { data: brief } = await ctx.supabase.from("briefs").select("id, candidate_group").eq("id", briefId).maybeSingle();
+    if (!brief?.candidate_group) return { error: "This brief isn't a playbook candidate" };
+    const { data: variants } = await ctx.supabase
+      .from("variants")
+      .select("*")
+      .eq("brief_id", briefId)
+      .in("status", ["pending_review", "failed"])
+      .returns<Variant[]>();
+    if (!variants?.length) return { error: "Nothing left to approve on this candidate" };
+    const errors: string[] = [];
+    let ok = 0;
+    for (const v of variants) {
+      const { data: a } = await ctx.supabase.from("accounts").select("*").eq("id", v.account_id).maybeSingle<Account>();
+      const err = a ? await approveOne(ctx, v, a) : "account missing";
+      if (err) errors.push(`@${a?.handle ?? "?"} (${v.locale}): ${err}`);
+      else ok++;
+    }
+    if (ok > 0) {
+      const { data: siblings } = await ctx.supabase.from("briefs").select("id").eq("candidate_group", brief.candidate_group).neq("id", briefId);
+      const ids = (siblings ?? []).map((b) => b.id as string);
+      if (ids.length) {
+        await ctx.supabase.from("variants").update({ status: "rejected" }).in("brief_id", ids).eq("status", "pending_review");
+      }
+      await ctx.supabase.from("audit_log").insert({
+        action: "candidate_picked",
+        entity: "brief",
+        entity_id: briefId,
+        data: { candidate_group: brief.candidate_group, rejected_briefs: ids },
+      });
+    }
+    refresh();
+    if (errors.length) return { error: `Approved ${ok}. Not approved: ${errors.join(" · ")}` };
+    return { ok: `Picked. ${ok} post${ok === 1 ? "" : "s"} scheduled; the other candidates were rejected.` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}

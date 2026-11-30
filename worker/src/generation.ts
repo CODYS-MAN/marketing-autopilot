@@ -66,6 +66,24 @@ function warningsOf(r: CopyResult): string[] {
   return w;
 }
 
+/**
+ * The slot already given to this account by another candidate of the same playbook run.
+ * Candidates are alternatives for one post, so they share its slot.
+ */
+async function siblingSlot(db: Db, brief: Brief, accountId: string): Promise<Date | null> {
+  if (!brief.candidate_group) return null;
+  const { data } = await db
+    .from("variants")
+    .select("scheduled_at, briefs!inner(candidate_group)")
+    .eq("account_id", accountId)
+    .eq("briefs.candidate_group", brief.candidate_group)
+    .neq("brief_id", brief.id)
+    .not("scheduled_at", "is", null)
+    .limit(1);
+  const at = (data?.[0] as { scheduled_at?: string } | undefined)?.scheduled_at;
+  return at ? new Date(at) : null;
+}
+
 async function takenSlots(db: Db, accountId: string): Promise<Date[]> {
   const rows = await must(
     db
@@ -143,31 +161,36 @@ export async function handleGenerateCaptions(
       byLocale.set(locale, result);
     }
 
-    // 3. Auto-slot into the account's next free posting slot.
-    const [slot] = assignSlots(
-      {
-        slots: account.slots as PostingSlot[],
-        timeZone: account.timezone,
-        taken: await takenSlots(db, account.id),
-        after: now(),
-        leadMinutes: cfg.slotLeadMinutes,
-        minGapMinutes: cfg.slotMinGapMinutes,
-      },
-      1,
-    );
+    // 3. Auto-slot into the account's next free posting slot (candidates of one run share theirs).
+    const shared = await siblingSlot(db, brief, account.id);
+    const [slot] = shared
+      ? [shared]
+      : assignSlots(
+          {
+            slots: account.slots as PostingSlot[],
+            timeZone: account.timezone,
+            taken: await takenSlots(db, account.id),
+            after: now(),
+            leadMinutes: cfg.slotLeadMinutes,
+            minGapMinutes: cfg.slotMinGapMinutes,
+          },
+          1,
+        );
     const warnings = warningsOf(result);
     if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
 
+    // Playbook briefs have slides rendered per locale; uploads post the same media everywhere.
+    const media = brief.locale_media?.[locale]?.length ? brief.locale_media[locale]! : brief.media;
     const { error } = await db.from("variants").insert({
       owner_id: brief.owner_id,
       brief_id: brief.id,
       account_id: account.id,
       locale,
       platform: account.platform,
-      kind: variantKindFor(brief.media),
+      kind: variantKindFor(media),
       caption: result.output.caption,
       hashtags: result.output.hashtags,
-      media: brief.media,
+      media,
       status: "pending_review",
       scheduled_at: slot?.toISOString() ?? null,
       warnings,

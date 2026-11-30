@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { JobPayloads } from "@ma/core";
+import { anthropicStructuredStream, type StructuredStream } from "./claude";
 import { anthropicStructuredCall, Copywriter, ModelRefusalError } from "./copywriter";
 import { createDb } from "./db";
 import { loadEnv } from "./env";
@@ -7,7 +8,9 @@ import { handleGenerateCaptions, handleRegenerateVariant, markGenerationFailed, 
 import { HttpIgGraph } from "./ig/graph";
 import { runLoop } from "./jobs";
 import { log } from "./log";
+import { handleBuildTemplate, handleGeneratePlaybookPosts, handleRunPlaybooks, markPlaybookJobFailed, type PlaybookDeps } from "./playbooks/handlers";
 import { handlePublishVariant } from "./publishing";
+import { ChromeSlideRenderer } from "./render/renderer";
 import { handleRefreshIgTokens } from "./tokens";
 
 const env = loadEnv();
@@ -16,6 +19,19 @@ const graph = new HttpIgGraph(env.IG_GRAPH_VERSION);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 let writer: Copywriter | null = null;
+let structured: StructuredStream | null = null;
+const renderer = new ChromeSlideRenderer({ executablePath: env.CHROME_PATH });
+const playbookDeps: PlaybookDeps = {
+  db,
+  claude: () => {
+    if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
+    structured ??= anthropicStructuredStream(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }));
+    return structured;
+  },
+  models: { master: env.CLAUDE_MASTER_MODEL, localize: env.CLAUDE_LOCALIZE_MODEL },
+  renderer,
+  refine: env.PLAYBOOK_REFINE === "1",
+};
 function getWriter(): Copywriter {
   if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
   writer ??= new Copywriter(anthropicStructuredCall(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY })), {
@@ -30,6 +46,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     log.info(`received ${sig}, finishing current job`);
     controller.abort();
+    void renderer.close();
   });
 }
 
@@ -38,7 +55,10 @@ await runLoop(db, {
   pollMs: env.WORKER_POLL_MS,
   signal: controller.signal,
   isPermanent: (e) => e instanceof PermanentJobError || e instanceof ModelRefusalError || e instanceof Anthropic.BadRequestError,
-  onGiveUp: (job, message) => markGenerationFailed(db, job.type, job.payload as Record<string, unknown>, message),
+  onGiveUp: async (job, message) => {
+    await markGenerationFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markPlaybookJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+  },
   handlers: {
     generate_captions: (job) =>
       handleGenerateCaptions(db, getWriter(), {
@@ -52,6 +72,12 @@ await runLoop(db, {
         job.payload as JobPayloads["publish_variant"],
         ctx,
       ),
+    build_template: (job) => handleBuildTemplate(playbookDeps, job.payload as JobPayloads["build_template"]),
+    generate_playbook_posts: (job) => handleGeneratePlaybookPosts(playbookDeps, job.payload as JobPayloads["generate_playbook_posts"]),
+    run_playbooks: async () => {
+      const r = await handleRunPlaybooks(db);
+      if (r.started || r.skipped) log.info("playbook runs", r);
+    },
     refresh_ig_tokens: async () => {
       const r = await handleRefreshIgTokens(db);
       log.info("token expiry check finished", r);

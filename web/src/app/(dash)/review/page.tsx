@@ -7,10 +7,10 @@ export default async function ReviewIndex() {
   const { supabase } = await requireBrand();
   const { data: briefs } = await supabase
     .from("briefs")
-    .select("id, title, media_kind, status, error, created_at, variants(status)")
+    .select("id, title, media_kind, status, error, created_at, candidate_group, variants(status)")
     .order("created_at", { ascending: false })
     .limit(100)
-    .returns<(Pick<Brief, "id" | "title" | "media_kind" | "status" | "error" | "created_at"> & { variants: { status: VariantStatus }[] })[]>();
+    .returns<(Pick<Brief, "id" | "title" | "media_kind" | "status" | "error" | "created_at" | "candidate_group"> & { variants: { status: VariantStatus }[] })[]>();
 
   const list = briefs ?? [];
   const busy = list.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft" || v.status === "publishing"));
@@ -34,7 +34,7 @@ export default async function ReviewIndex() {
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{b.title || "Untitled"}</div>
                 <div className="text-xs text-zinc-500">
-                  {b.media_kind} · {new Date(b.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC
+                  {b.candidate_group ? "playbook candidate" : b.media_kind} · {new Date(b.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC
                 </div>
               </div>
               <div className="flex flex-wrap justify-end gap-2 text-xs">

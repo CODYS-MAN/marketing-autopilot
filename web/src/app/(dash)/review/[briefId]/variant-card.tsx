@@ -6,6 +6,7 @@ import {
   type ActionResult,
   approveAll,
   approveVariant,
+  pickCandidate,
   regenerateVariant,
   rejectVariant,
   saveVariant,
@@ -25,6 +26,19 @@ export function ApproveAllButton({ briefId, count }: { briefId: string; count: n
       <input type="hidden" name="brief_id" value={briefId} />
       <button className="btn-primary" disabled={pending}>
         {pending ? "Approving…" : `Approve all locales (${count})`}
+      </button>
+      <Msg r={r} />
+    </form>
+  );
+}
+
+export function PickCandidateButton({ briefId }: { briefId: string }) {
+  const [r, action, pending] = useActionState<ActionResult, FormData>(pickCandidate, {});
+  return (
+    <form action={action} className="text-right">
+      <input type="hidden" name="brief_id" value={briefId} />
+      <button className="btn-primary" disabled={pending}>
+        {pending ? "Picking…" : "Use this one"}
       </button>
       <Msg r={r} />
     </form>

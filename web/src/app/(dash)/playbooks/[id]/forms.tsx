@@ -1,0 +1,203 @@
+"use client";
+import type { Playbook } from "@ma/core";
+import { useActionState, useState } from "react";
+import { createClient } from "@/lib/supabase/browser";
+import { type ActionResult, approveTemplate, generateNow, requestTemplateBuild, savePlaybook, setReferences } from "../actions";
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const REF_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_REF_BYTES = 5 * 1024 * 1024;
+
+function Msg({ r }: { r: ActionResult }) {
+  if (r.error) return <p className="text-sm text-red-600">{r.error}</p>;
+  if (r.ok) return <p className="text-sm text-emerald-700">{r.ok}</p>;
+  return null;
+}
+
+type Acc = { id: string; handle: string; locale: string; status: string };
+
+export function SettingsForm({ playbook: p, accounts }: { playbook: Playbook; accounts: Acc[] }) {
+  const [r, action, pending] = useActionState<ActionResult, FormData>(savePlaybook, {});
+  const selected = new Set(p.target_account_ids);
+  return (
+    <form action={action} className="space-y-4">
+      <input type="hidden" name="id" value={p.id} />
+      <div>
+        <label className="label">Name</label>
+        <input className="input" name="name" defaultValue={p.name} required />
+      </div>
+      <div>
+        <label className="label">Brief (system prompt)</label>
+        <textarea
+          className="input min-h-56 font-mono text-sm"
+          name="prompt"
+          defaultValue={p.prompt}
+          placeholder={
+            "Who it's for, what the carousels are about, the tone, and what a great one looks like.\n\n" +
+            "e.g. Students preparing for exams who lose hours to their phone. Each carousel teaches one study technique " +
+            "(spaced repetition, active recall, Pomodoro…) in 5–7 slides and shows how Flashblock helps. Direct, upbeat, no hype."
+          }
+        />
+        <p className="help">Your brand kit (product facts, voice, banned claims, glossary) is added automatically.</p>
+      </div>
+      <div>
+        <label className="label">Post to</label>
+        <div className="flex flex-wrap gap-3 text-sm">
+          {accounts.length === 0 && <span className="text-zinc-500">Connect an account first.</span>}
+          {accounts.map((a) => (
+            <label key={a.id} className="flex items-center gap-1">
+              <input type="checkbox" name="accounts" value={a.id} defaultChecked={selected.has(a.id)} />@{a.handle}{" "}
+              <span className="text-zinc-400">{a.locale}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label className="label">Candidates per run</label>
+          <select className="input" name="candidates_per_run" defaultValue={p.candidates_per_run}>
+            {[1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">Run at</label>
+          <input className="input" name="run_time" defaultValue={p.run_time} placeholder="07:00" />
+        </div>
+        <div>
+          <label className="label">Timezone</label>
+          <input className="input" name="timezone" list="timezones" defaultValue={p.timezone} />
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-3 text-sm">
+        {DAYS.map((d, i) => (
+          <label key={d} className="flex items-center gap-1">
+            <input type="checkbox" name="run_days" value={i} defaultChecked={p.run_days.includes(i)} /> {d}
+          </label>
+        ))}
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="active" defaultChecked={p.active} />
+        Run on this schedule (needs an approved template)
+      </label>
+      <div className="flex items-center gap-3">
+        <button className="btn-primary" disabled={pending}>
+          {pending ? "Saving…" : "Save"}
+        </button>
+        <Msg r={r} />
+      </div>
+    </form>
+  );
+}
+
+function safeName(name: string) {
+  return name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-60);
+}
+
+export function ReferenceUploader({ playbookId, userId, count }: { playbookId: string; userId: string; count: number }) {
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [r, setR] = useState<ActionResult>({});
+  const bad = files.filter((f) => !REF_TYPES.has(f.type) || f.size > MAX_REF_BYTES);
+  const problem =
+    files.length > 10 ? "At most 10 slides." : bad.length ? `PNG, JPEG or WebP up to 5 MB each: ${bad.map((f) => f.name).join(", ")}` : null;
+
+  async function upload() {
+    if (!files.length || problem) return;
+    setR({});
+    const supabase = createClient();
+    const stamp = Date.now();
+    const media: { path: string; mime: "image/jpeg" | "image/png" | "image/webp" }[] = [];
+    try {
+      for (const [i, f] of files.entries()) {
+        setBusy(`Uploading ${i + 1}/${files.length}…`);
+        const path = `${userId}/playbooks/${playbookId}/ref/${stamp}-${String(i + 1).padStart(2, "0")}-${safeName(f.name)}`;
+        const { error } = await supabase.storage.from("media").upload(path, f, { contentType: f.type, upsert: false });
+        if (error) throw new Error(`${f.name}: ${error.message}`);
+        media.push({ path, mime: f.type as (typeof media)[number]["mime"] });
+      }
+      setBusy("Saving…");
+      setR(await setReferences(playbookId, media));
+      setFiles([]);
+    } catch (e) {
+      setR({ error: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <input
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        onChange={(e) => setFiles([...(e.target.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))}
+        className="text-sm"
+      />
+      <p className="help">
+        Select every slide of one carousel. They&apos;re used in file-name order{count ? "; uploading replaces the current reference" : ""}.
+      </p>
+      {problem && <p className="text-sm text-red-600">{problem}</p>}
+      <div className="flex items-center gap-3">
+        <button type="button" className="btn" onClick={upload} disabled={!files.length || !!problem || !!busy}>
+          {busy ?? `Upload ${files.length || ""} slide${files.length === 1 ? "" : "s"}`}
+        </button>
+        <Msg r={r} />
+      </div>
+    </div>
+  );
+}
+
+export function TemplateActions({ playbook: p }: { playbook: Playbook }) {
+  const [buildR, build, building] = useActionState<ActionResult, FormData>(requestTemplateBuild, {});
+  const [approveR, approve, approving] = useActionState<ActionResult, FormData>(approveTemplate, {});
+  const hasTemplate = !!p.template;
+  return (
+    <div className="space-y-3">
+      {p.template_status === "ready" && (
+        <form action={approve} className="flex items-center gap-3">
+          <input type="hidden" name="id" value={p.id} />
+          <button className="btn-primary" disabled={approving}>
+            {approving ? "Approving…" : "Approve template"}
+          </button>
+          <Msg r={approveR} />
+        </form>
+      )}
+      {p.template_status !== "building" && (
+        <form action={build} className="space-y-2">
+          <input type="hidden" name="id" value={p.id} />
+          {hasTemplate && (
+            <textarea
+              name="note"
+              className="input min-h-16 text-sm"
+              placeholder="What should change? e.g. bigger hook text, match the yellow exactly, less padding at the top"
+            />
+          )}
+          <div className="flex items-center gap-3">
+            <button className="btn" disabled={building || p.reference_media.length === 0}>
+              {building ? "Queuing…" : hasTemplate ? "Rebuild template" : "Build template"}
+            </button>
+            <Msg r={buildR} />
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export function GenerateNowButton({ playbook: p }: { playbook: Playbook }) {
+  const [r, action, pending] = useActionState<ActionResult, FormData>(generateNow, {});
+  return (
+    <form action={action} className="flex items-center gap-3">
+      <input type="hidden" name="id" value={p.id} />
+      <button className="btn-primary" disabled={pending || p.template_status !== "approved"}>
+        {pending ? "Queuing…" : "Generate candidates now"}
+      </button>
+      <Msg r={r} />
+    </form>
+  );
+}
