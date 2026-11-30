@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
       const { data: existing } = await admin
         .from("accounts")
         .select("id")
-        .eq("owner_id", user.id)
+        .eq("brand_id", brand.id)
         .eq("platform", "instagram")
         .eq("remote_user_id", shared.igUserId)
         .maybeSingle();

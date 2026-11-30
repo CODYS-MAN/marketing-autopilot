@@ -8,6 +8,7 @@ const NAV = [
   { href: "/calendar", label: "Calendar" },
   { href: "/accounts", label: "Accounts" },
   { href: "/brand", label: "Brand kit" },
+  { href: "/team", label: "Team" },
 ];
 
 export default async function DashLayout({ children }: { children: React.ReactNode }) {

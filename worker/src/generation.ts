@@ -112,7 +112,7 @@ export async function handleGenerateCaptions(
 ): Promise<void> {
   const brief = await must<Brief>(db.from("briefs").select("*").eq("id", payload.brief_id).maybeSingle(), "load brief");
   const brand = await must<Brand>(
-    db.from("brands").select("*").eq("id", brief.brand_id).eq("owner_id", brief.owner_id).maybeSingle(),
+    db.from("brands").select("*").eq("id", brief.brand_id).maybeSingle(),
     "load brand",
   );
   const glossary = await must<GlossaryTermRow[]>(
@@ -120,7 +120,8 @@ export async function handleGenerateCaptions(
     "load glossary",
   );
   const accounts = await must<Account[]>(
-    db.from("accounts").select("*").eq("owner_id", brief.owner_id).in("id", brief.target_account_ids),
+    // Any member of the brand may have connected the account; scope by brand, not creator.
+    db.from("accounts").select("*").eq("brand_id", brief.brand_id).in("id", brief.target_account_ids),
     "load accounts",
   );
   if (accounts.length === 0) throw new PermanentJobError("Brief has no valid target accounts");

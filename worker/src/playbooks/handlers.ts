@@ -145,7 +145,7 @@ export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: {
   const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
   const glossary = await must<GlossaryTermRow[]>(db.from("glossary_terms").select("*").eq("brand_id", brand.id), "load glossary");
   const accounts = (
-    await must<Account[]>(db.from("accounts").select("*").eq("owner_id", pb.owner_id).in("id", pb.target_account_ids), "load accounts")
+    await must<Account[]>(db.from("accounts").select("*").eq("brand_id", pb.brand_id).in("id", pb.target_account_ids), "load accounts")
   ).filter((a) => a.status !== "disconnected");
   if (accounts.length === 0) throw new PermanentJobError("Pick at least one account for this playbook");
 

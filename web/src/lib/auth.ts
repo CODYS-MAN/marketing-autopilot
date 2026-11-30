@@ -4,7 +4,11 @@ import { redirect } from "next/navigation";
 import { serverEnv } from "./env";
 import { createClient } from "./supabase/server";
 
-/** Signed-in user + RLS-scoped client. Redirects to /login otherwise. */
+/**
+ * Signed-in user + RLS-scoped client. Redirects to /login otherwise.
+ * Who may use the dashboard: emails in ALLOWED_EMAILS (workspace owners) and anyone invited to a
+ * workspace. An invite turns into a membership here, the first time that person signs in.
+ */
 export async function requireUser() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getUser();
@@ -12,8 +16,11 @@ export async function requireUser() {
   if (!user) redirect("/login");
   const allowed = serverEnv.allowedEmails();
   if (allowed.length > 0 && !allowed.includes((user.email ?? "").toLowerCase())) {
-    await supabase.auth.signOut();
-    redirect("/login?error=not_allowed");
+    const { data: memberships } = await supabase.rpc("accept_brand_invites");
+    if (!memberships) {
+      await supabase.auth.signOut();
+      redirect("/login?error=not_allowed");
+    }
   }
   return { supabase, user };
 }

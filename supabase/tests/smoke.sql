@@ -1,4 +1,4 @@
--- Smoke test for the P1 schema. Run against a local DB after `supabase db reset`:
+-- Smoke test for the schema. Run against a local DB after `supabase db reset`:
 --   docker exec -i supabase_db_marketing-autopilot psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/smoke.sql
 -- Runs in one transaction and rolls back. Prints PASS lines; any failure raises and stops.
 begin;
@@ -54,7 +54,7 @@ select pg_temp.check(get_account_token((select v from ids where k='account')) = 
 select pg_temp.check((select token_secret_id is not null and status = 'connected' from accounts limit 1), 'account points at vault secret');
 select store_account_token((select v from ids where k='account'), 'IGQ-rotated', now() + interval '60 days');
 select pg_temp.check(get_account_token((select v from ids where k='account')) = 'IGQ-rotated', 'token update reuses the secret');
-select pg_temp.check((select count(*) from vault.secrets where name like 'account_token_%') = 1, 'one vault secret per account');
+select pg_temp.check((select count(*) from vault.secrets where name = 'account_token_' || (select v from ids where k='account')) = 1, 'one vault secret per account');
 
 insert into briefs (owner_id, brand_id, media_kind, target_account_ids, media)
   select '00000000-0000-0000-0000-00000000000a', b.v, 'image', array[a.v], '[{"path":"a/b/1.jpg","mime":"image/jpeg","kind":"image"}]'
@@ -129,6 +129,35 @@ select pg_temp.as_service();
 update jobs set locked_at = now() - interval '1 hour' where type = 'regenerate_variant';
 update jobs set status = 'running' where type = 'regenerate_variant';
 select pg_temp.check((select type from claim_job('w3', null, interval '15 minutes')) = 'regenerate_variant', 'stale running job is reclaimed');
+
+-- Shared workspace: A invites B by email; B joins on sign-in, sees and edits A's brand.
+create or replace function pg_temp.as_user_email(uid text, email text) returns void language plpgsql as $$
+begin
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated', 'email', email)::text, true);
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check((select role from brand_members where user_id = '00000000-0000-0000-0000-00000000000a') = 'owner', 'brand creator is its owner');
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check(accept_brand_invites() = 0 and (select count(*) from brands) = 0, 'uninvited user joins nothing');
+select pg_temp.expect_error($$insert into brand_invites (brand_id, email, invited_by) select v, 'c@test.local', '00000000-0000-0000-0000-00000000000b' from ids where k = 'brand'$$, 'non-members cannot invite');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into brand_invites (brand_id, email, invited_by) select v, 'b@test.local', '00000000-0000-0000-0000-00000000000a' from ids where k = 'brand';
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'B@Test.local');
+select pg_temp.check(accept_brand_invites() = 1, 'invited user joins on sign-in (email case-insensitive)');
+select pg_temp.check((select count(*) from brands) = 1 and (select count(*) from briefs) > 0 and (select count(*) from variants) > 0 and (select count(*) from accounts) > 0,
+  'member sees the brand''s briefs, variants and accounts');
+update brands set voice = 'edited by B';
+select pg_temp.check((select voice from brands) = 'edited by B', 'member can edit the brand kit');
+select pg_temp.check(shares_brand_with('00000000-0000-0000-0000-00000000000a') and not shares_brand_with('not-a-uuid'), 'member can use teammates'' storage folders');
+select pg_temp.expect_error($$insert into brand_invites (brand_id, email, invited_by) select v, 'c@test.local', '00000000-0000-0000-0000-00000000000b' from ids where k = 'brand'$$, 'editors cannot invite');
+delete from brand_members where user_id = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.check((select count(*) from brand_members where user_id = '00000000-0000-0000-0000-00000000000a') = 1, 'editors cannot remove the owner');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+delete from brand_members where user_id = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from brands) = 0 and not shares_brand_with('00000000-0000-0000-0000-00000000000a'), 'removed member loses access');
+select pg_temp.check(accept_brand_invites() = 0, 'an accepted invite cannot be reused after removal');
 
 -- Platform plumbing.
 reset role;
