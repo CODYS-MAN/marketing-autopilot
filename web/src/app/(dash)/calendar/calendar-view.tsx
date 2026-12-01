@@ -2,6 +2,7 @@
 import type { VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
+import { LinkPending } from "@/components/link-pending";
 
 const noopSubscribe = () => () => {};
 
@@ -53,8 +54,12 @@ export function CalendarView({ year, month, items }: { year: number; month: numb
         <h1 className="text-lg font-semibold">
           {first.toLocaleString(undefined, { month: "long", year: "numeric" })}
         </h1>
-        <Link className="btn" href={`/calendar?month=${prev}`}>←</Link>
-        <Link className="btn" href={`/calendar?month=${next}`}>→</Link>
+        <Link className="btn" href={`/calendar?month=${prev}`} aria-label="Previous month">
+          <LinkPending>←</LinkPending>
+        </Link>
+        <Link className="btn" href={`/calendar?month=${next}`} aria-label="Next month">
+          <LinkPending>→</LinkPending>
+        </Link>
         <span className="ml-auto text-xs text-zinc-500">Times shown in your browser timezone ({tz})</span>
       </div>
       <div className="grid grid-cols-7 gap-px overflow-hidden rounded-lg border border-zinc-200 bg-zinc-200 text-sm">
