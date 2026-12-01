@@ -3,6 +3,17 @@
  * Business Integration System User token is used on graph.facebook.com with the
  * Instagram account ID. Only what the P1 publisher needs.
  */
+import { log } from "../log";
+
+/** Ordinary Graph calls. */
+const DEFAULT_TIMEOUT_MS = 60_000;
+/**
+ * Creating a container makes Instagram download the media from our signed URL before it answers,
+ * which can take well over a minute when Instagram is slow.
+ */
+const CREATE_CONTAINER_TIMEOUT_MS = 120_000;
+/** Calls slower than this are logged, to show where publishing time goes. */
+const SLOW_CALL_MS = 20_000;
 
 export type ContainerStatusCode = "EXPIRED" | "ERROR" | "FINISHED" | "IN_PROGRESS" | "PUBLISHED";
 
@@ -58,7 +69,13 @@ export class HttpIgGraph implements IgGraph {
     this.base = `${host}/${version}`;
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, token: string, params: Record<string, string> = {}): Promise<T> {
+  private async request<T>(
+    method: "GET" | "POST",
+    path: string,
+    token: string,
+    params: Record<string, string> = {},
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+  ): Promise<T> {
     const url = new URL(path.startsWith("http") ? path : `${this.base}${path}`);
     let body: URLSearchParams | undefined;
     if (method === "GET") {
@@ -67,18 +84,27 @@ export class HttpIgGraph implements IgGraph {
     } else {
       body = new URLSearchParams({ ...params, access_token: token });
     }
+    const started = Date.now();
     let res: Response;
     try {
       res = await this.fetchImpl(url.toString(), {
         method,
         body,
         headers: body ? { "content-type": "application/x-www-form-urlencoded" } : undefined,
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       // Network error / timeout → transient
-      throw new GraphApiError(`Network error calling ${path}: ${(e as Error).message}`, 0, undefined, undefined, true);
+      const err = e as Error;
+      const message =
+        err.name === "TimeoutError"
+          ? `Instagram did not answer within ${Math.round(timeoutMs / 1000)} s (${path})`
+          : `Network error calling ${path}: ${err.message}`;
+      log.warn("graph call failed", { method, path, ms: Date.now() - started, error: message });
+      throw new GraphApiError(message, 0, undefined, undefined, true);
     }
+    const ms = Date.now() - started;
+    if (ms > SLOW_CALL_MS) log.warn("slow graph call", { method, path, ms, status: res.status });
     const text = await res.text();
     let json: unknown;
     try {
@@ -125,7 +151,7 @@ export class HttpIgGraph implements IgGraph {
     if (p.is_carousel_item) params.is_carousel_item = "true";
     if (p.children) params.children = p.children.join(",");
     if (p.share_to_feed !== undefined) params.share_to_feed = String(p.share_to_feed);
-    const r = await this.request<{ id: string }>("POST", `/${userId}/media`, token, params);
+    const r = await this.request<{ id: string }>("POST", `/${userId}/media`, token, params, CREATE_CONTAINER_TIMEOUT_MS);
     return r.id;
   }
 

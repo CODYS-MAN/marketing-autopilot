@@ -1,5 +1,5 @@
 import { composeCaption, type MediaItem, type VariantKind } from "@ma/core";
-import { classifyGraphError, type IgGraph } from "./graph";
+import { classifyGraphError, type CreateContainerParams, type IgGraph } from "./graph";
 
 /**
  * Instagram publish state machine for one variant.
@@ -46,10 +46,30 @@ export type PublishOutcome =
   | { type: "failed"; reason: string; needsReauth?: boolean };
 
 const HOUR = 3_600_000;
+/** Waits before the 2nd and 3rd try of a container creation that timed out or hit a network error. */
+const CREATE_RETRY_DELAYS_MS = [5_000, 15_000];
 
 class Outcome extends Error {
   constructor(readonly outcome: PublishOutcome) {
     super(outcome.type === "published" ? "published" : outcome.reason);
+  }
+}
+
+/**
+ * Create one container, retrying transient failures (timeouts, network errors, 5xx) on the spot.
+ * Without this, one slow slide threw away every carousel child already created and the whole
+ * post started over on the next job attempt. A timed-out request may still have created a
+ * container on Instagram's side; that orphan is never published and expires after 24 hours.
+ */
+async function createWithRetry(deps: PublishDeps, input: PublishInput, params: CreateContainerParams): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await deps.graph.createContainer(input.igUserId, input.token, params);
+    } catch (e) {
+      const delay = CREATE_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || classifyGraphError(e).kind !== "transient") throw e;
+      await deps.sleep(delay);
+    }
   }
 }
 
@@ -84,18 +104,18 @@ async function waitForContainer(
 }
 
 async function createContainer(deps: PublishDeps, input: PublishInput, caption: string): Promise<string> {
-  const { graph, signUrl } = deps;
+  const { signUrl } = deps;
   const first = input.media[0];
   if (!first) throw new Outcome({ type: "failed", reason: "Variant has no media" });
 
   if (input.kind === "image") {
     if (first.kind !== "image") throw new Outcome({ type: "failed", reason: "Image post needs an image" });
-    return graph.createContainer(input.igUserId, input.token, { image_url: await signUrl(first.path), caption });
+    return createWithRetry(deps, input, { image_url: await signUrl(first.path), caption });
   }
 
   if (input.kind === "reel") {
     if (first.kind !== "video") throw new Outcome({ type: "failed", reason: "Reel needs a video" });
-    return graph.createContainer(input.igUserId, input.token, {
+    return createWithRetry(deps, input, {
       media_type: "REELS",
       video_url: await signUrl(first.path),
       cover_url: input.coverPath ? await signUrl(input.coverPath) : undefined,
@@ -112,19 +132,12 @@ async function createContainer(deps: PublishDeps, input: PublishInput, caption: 
   for (const m of input.media) {
     const id =
       m.kind === "video"
-        ? await graph.createContainer(input.igUserId, input.token, {
-            media_type: "VIDEO",
-            video_url: await signUrl(m.path),
-            is_carousel_item: true,
-          })
-        : await graph.createContainer(input.igUserId, input.token, {
-            image_url: await signUrl(m.path),
-            is_carousel_item: true,
-          });
+        ? await createWithRetry(deps, input, { media_type: "VIDEO", video_url: await signUrl(m.path), is_carousel_item: true })
+        : await createWithRetry(deps, input, { image_url: await signUrl(m.path), is_carousel_item: true });
     children.push(id);
   }
   for (const id of children) await waitForContainer(deps, input, id, { isChild: true });
-  return graph.createContainer(input.igUserId, input.token, { media_type: "CAROUSEL", children, caption });
+  return createWithRetry(deps, input, { media_type: "CAROUSEL", children, caption });
 }
 
 /** Find the media a container already published (we crashed between publish and recording it). */

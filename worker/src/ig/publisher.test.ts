@@ -9,6 +9,8 @@ function fakeGraph(opts: {
   defaultStatus?: ContainerStatusCode[];
   publishError?: unknown;
   createError?: unknown;
+  /** One entry per createContainer call, in order: an error to throw, or null to succeed. */
+  createErrorQueue?: unknown[];
   recent?: { id: string; caption?: string; permalink?: string }[];
 } = {}) {
   let n = 0;
@@ -22,6 +24,8 @@ function fakeGraph(opts: {
     })),
     createContainer: vi.fn(async (_u, _t, params) => {
       if (opts.createError) throw opts.createError;
+      const queued = opts.createErrorQueue?.shift();
+      if (queued) throw queued;
       const id = `c${++n}`;
       created.push({ id, params: params as Record<string, unknown> });
       return id;
@@ -133,6 +137,41 @@ describe("publishToInstagram", () => {
     expect(graph.publish).toHaveBeenCalledWith("1784", "IGtoken", "c3");
   });
 
+  it("retries a timed-out carousel child in place instead of restarting the whole post", async () => {
+    const timeout = new GraphApiError("Instagram did not answer within 120 s (/1784/media)", 0, undefined, undefined, true);
+    const { graph, created } = fakeGraph({ createErrorQueue: [null, timeout] });
+    const sleep = vi.fn(async () => {});
+    const { d, saved } = deps(graph, { sleep });
+    const r = await publishToInstagram(
+      {
+        ...base,
+        kind: "carousel",
+        media: [
+          { path: "u/b/1.jpg", mime: "image/jpeg", kind: "image" },
+          { path: "u/b/2.jpg", mime: "image/jpeg", kind: "image" },
+        ],
+      },
+      d,
+    );
+    expect(r.type).toBe("published");
+    expect(graph.createContainer).toHaveBeenCalledTimes(4); // child 1, child 2 (timeout), child 2 again, parent
+    expect(created.map((c) => c.params.image_url ?? c.params.children)).toEqual([
+      "https://storage.test/signed/u/b/1.jpg?token=x",
+      "https://storage.test/signed/u/b/2.jpg?token=x",
+      ["c1", "c2"],
+    ]);
+    expect(sleep).toHaveBeenCalledWith(5_000);
+    expect(saved).toEqual(["c3"]);
+  });
+
+  it("hands the attempt back as retry when a container keeps timing out", async () => {
+    const timeout = () => new GraphApiError("Instagram did not answer within 120 s (/1784/media)", 0, undefined, undefined, true);
+    const { graph } = fakeGraph({ createErrorQueue: [timeout(), timeout(), timeout()] });
+    const r = await publishToInstagram(base, deps(graph).d);
+    expect(r).toMatchObject({ type: "retry", reason: expect.stringContaining("did not answer") });
+    expect(graph.createContainer).toHaveBeenCalledTimes(3);
+  });
+
   it("rejects carousels outside 2–10 items without calling the API", async () => {
     const { graph } = fakeGraph();
     const { d } = deps(graph);
@@ -216,6 +255,7 @@ describe("publishToInstagram", () => {
   it("treats unknown 4xx errors as permanent", async () => {
     const { graph } = fakeGraph({ createError: new GraphApiError("Invalid parameter", 400, 100) });
     expect(await publishToInstagram(base, deps(graph).d)).toMatchObject({ type: "failed", reason: "Invalid parameter" });
+    expect(graph.createContainer).toHaveBeenCalledTimes(1); // not retried in place
   });
 
   it("still succeeds if the permalink lookup fails", async () => {
@@ -255,6 +295,15 @@ describe("HttpIgGraph", () => {
     const err = await g.publish("17", "tok", "c1").catch((e) => e);
     expect(err).toBeInstanceOf(GraphApiError);
     expect(err).toMatchObject({ code: 190, httpStatus: 400, fbtraceId: "abc" });
+  });
+
+  it("turns a timeout into a transient error that says how long it waited", async () => {
+    const g = new HttpIgGraph("v24.0", async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    const err = await g.createContainer("17", "tok", { image_url: "https://x/a.jpg" }).catch((e) => e);
+    expect(err).toBeInstanceOf(GraphApiError);
+    expect(err).toMatchObject({ httpStatus: 0, isTransient: true, message: "Instagram did not answer within 120 s (/17/media)" });
   });
 
   it("reads content_publishing_limit", async () => {
