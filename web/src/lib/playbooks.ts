@@ -1,4 +1,18 @@
 import type { Playbook } from "@ma/core";
+import type { createClient } from "./supabase/server";
+
+type Supabase = Awaited<ReturnType<typeof createClient>>;
+
+/** Active pain points of active audiences in a workspace: what a pain-point run writes for. */
+export async function activePainPointCount(supabase: Supabase, brandId: string): Promise<number> {
+  const { count } = await supabase
+    .from("pain_points")
+    .select("id, audiences!inner(active)", { count: "exact", head: true })
+    .eq("brand_id", brandId)
+    .eq("active", true)
+    .eq("audiences.active", true);
+  return count ?? 0;
+}
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 

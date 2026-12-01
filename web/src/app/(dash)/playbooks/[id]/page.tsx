@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { requireBrand } from "@/lib/auth";
-import { scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
+import { activePainPointCount, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
 import { deletePlaybook } from "../actions";
 import { GenerateNowButton, ReferenceUploader, SettingsForm, TemplateActions } from "./forms";
 
@@ -14,17 +14,20 @@ type RunBrief = {
   candidate_group: string | null;
   created_at: string;
   variants: { status: VariantStatus }[];
+  pain_points: { description: string } | null;
 };
 
 export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id]">) {
   const { id } = await params;
-  const { supabase, user } = await requireBrand();
+  const { supabase, user, brand } = await requireBrand();
   const { data: p } = await supabase.from("playbooks").select("*").eq("id", id).maybeSingle<Playbook>();
   if (!p) notFound();
   const { data: accounts } = await supabase.from("accounts").select("id, handle, locale, status").order("created_at");
+  const activePainPoints = await activePainPointCount(supabase, brand.id);
+  const perPainPoint = p.topic_source === "audiences";
   const { data: briefs } = await supabase
     .from("briefs")
-    .select("id, title, status, candidate_group, created_at, variants(status)")
+    .select("id, title, status, candidate_group, created_at, variants(status), pain_points(description)")
     .eq("playbook_id", p.id)
     .order("created_at", { ascending: false })
     .limit(40)
@@ -82,7 +85,7 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
 
       <section className="card space-y-4">
         <h2 className="font-semibold">2. Brief and schedule</h2>
-        <SettingsForm playbook={p} accounts={accounts ?? []} />
+        <SettingsForm playbook={p} accounts={accounts ?? []} activePainPoints={activePainPoints} />
       </section>
 
       <section className="card space-y-3">
@@ -123,8 +126,19 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
       <section className="card space-y-3">
         <h2 className="font-semibold">4. Runs</h2>
         <p className="text-sm text-zinc-500">
-          Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"} with captions for every
-          account and language. Pick one in the review queue; the others are rejected.
+          {perPainPoint ? (
+            <>
+              Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"} for every active pain
+              point on the <Link href="/audiences" className="underline">Audiences</Link> page ({activePainPoints} now), with
+              captions for every account and language. Pick one per pain point in the review queue, or click &ldquo;None of
+              these&rdquo;. A pain point whose candidates still wait for you is skipped.
+            </>
+          ) : (
+            <>
+              Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"} with captions for
+              every account and language. Pick one in the review queue; the others are rejected.
+            </>
+          )}
         </p>
         {p.last_error && <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">{p.last_error}</p>}
         <GenerateNowButton playbook={p} />
@@ -145,7 +159,10 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
               return (
                 <div key={list[0]!.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
                   <span className="w-36 text-xs text-zinc-500">{new Date(list[0]!.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
-                  <div className="flex flex-1 flex-wrap gap-2">
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    {list[0]!.pain_points && (
+                      <span className="w-full text-xs text-zinc-500">Pain point: {list[0]!.pain_points.description}</span>
+                    )}
                     {[...list].reverse().map((b, i) => (
                       <Link key={b.id} href={`/review/${b.id}`} className="rounded bg-zinc-100 px-2 py-0.5 hover:bg-zinc-200">
                         {i + 1}. {b.title || "Untitled"}

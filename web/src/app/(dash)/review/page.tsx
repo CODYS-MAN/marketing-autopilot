@@ -7,10 +7,15 @@ export default async function ReviewIndex() {
   const { supabase } = await requireBrand();
   const { data: briefs } = await supabase
     .from("briefs")
-    .select("id, title, media_kind, status, error, created_at, candidate_group, variants(status)")
+    .select("id, title, media_kind, status, error, created_at, candidate_group, variants(status), pain_points(description, audiences(name))")
     .order("created_at", { ascending: false })
     .limit(100)
-    .returns<(Pick<Brief, "id" | "title" | "media_kind" | "status" | "error" | "created_at" | "candidate_group"> & { variants: { status: VariantStatus }[] })[]>();
+    .returns<
+      (Pick<Brief, "id" | "title" | "media_kind" | "status" | "error" | "created_at" | "candidate_group"> & {
+        variants: { status: VariantStatus }[];
+        pain_points: { description: string; audiences: { name: string } | null } | null;
+      })[]
+    >();
 
   const list = briefs ?? [];
   const busy = list.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft" || v.status === "publishing"));
@@ -36,6 +41,11 @@ export default async function ReviewIndex() {
                 <div className="text-xs text-zinc-500">
                   {b.candidate_group ? "playbook candidate" : b.media_kind} · {new Date(b.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC
                 </div>
+                {b.pain_points && (
+                  <div className="truncate text-xs text-zinc-600">
+                    {b.pain_points.audiences?.name ?? "Audience"}: {b.pain_points.description}
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap justify-end gap-2 text-xs">
                 {b.status === "generating" && <span className="rounded-full bg-zinc-100 px-2 py-0.5">generating…</span>}

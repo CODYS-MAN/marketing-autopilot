@@ -94,6 +94,9 @@ export interface PlaybookMedia {
   mime: string;
 }
 
+/** Where a playbook's topics come from: its own brief, or one set per active pain point. */
+export type TopicSource = "brief" | "audiences";
+
 export interface Playbook {
   id: string;
   owner_id: string;
@@ -101,6 +104,7 @@ export interface Playbook {
   name: string;
   format: "carousel";
   prompt: string;
+  topic_source: TopicSource;
   reference_media: PlaybookMedia[];
   target_account_ids: string[];
   candidates_per_run: number;
@@ -117,6 +121,33 @@ export interface Playbook {
   last_error: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface Audience {
+  id: string;
+  brand_id: string;
+  name: string;
+  description: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PainPoint {
+  id: string;
+  brand_id: string;
+  audience_id: string;
+  description: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What a set of candidates is about when the playbook takes its topics from audiences. */
+export interface CandidateTopic {
+  audience: string;
+  audienceDescription: string;
+  painPoint: string;
 }
 
 // ---------------------------------------------------------------------------

@@ -159,6 +159,25 @@ select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.loc
 select pg_temp.check((select count(*) from brands) = 0 and not shares_brand_with('00000000-0000-0000-0000-00000000000a'), 'removed member loses access');
 select pg_temp.check(accept_brand_invites() = 0, 'an accepted invite cannot be reused after removal');
 
+-- Audiences and pain points belong to the workspace.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into audiences (brand_id, name, description) select v, 'Students', 'Preparing for exams' from ids where k = 'brand';
+insert into ids select 'audience', id from audiences;
+insert into pain_points (brand_id, audience_id, description)
+  select (select v from ids where k = 'brand'), (select v from ids where k = 'audience'), 'Scrolls instead of studying';
+select pg_temp.check((select count(*) from pain_points where active) = 1, 'member adds an audience and an active pain point');
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from audiences) + (select count(*) from pain_points) = 0, 'non-members see no audiences or pain points');
+select pg_temp.expect_error($$insert into audiences (brand_id, name) select v, 'x' from ids where k = 'brand'$$, 'non-members cannot add audiences');
+insert into brands (name) values ('Other brand');
+insert into ids select 'brand_b', id from brands where name = 'Other brand';
+select pg_temp.expect_error($$insert into pain_points (brand_id, audience_id, description)
+  select (select v from ids where k = 'brand_b'), (select v from ids where k = 'audience'), 'x'$$, 'a pain point cannot hang off another workspace''s audience');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.expect_error($$insert into playbooks (brand_id, name, topic_source) select v, 'x', 'nonsense' from ids where k = 'brand'$$, 'unknown topic source rejected');
+delete from audiences;
+select pg_temp.check((select count(*) from pain_points) = 0, 'deleting an audience deletes its pain points');
+
 -- Platform plumbing.
 reset role;
 select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs')) = 2, 'pg_cron jobs scheduled');

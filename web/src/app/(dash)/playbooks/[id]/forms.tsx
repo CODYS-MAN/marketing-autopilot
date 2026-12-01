@@ -1,5 +1,6 @@
 "use client";
 import type { Playbook } from "@ma/core";
+import Link from "next/link";
 import { useActionState, useState } from "react";
 import { createClient } from "@/lib/supabase/browser";
 import { type ActionResult, approveTemplate, generateNow, requestTemplateBuild, savePlaybook, setReferences } from "../actions";
@@ -16,8 +17,9 @@ function Msg({ r }: { r: ActionResult }) {
 
 type Acc = { id: string; handle: string; locale: string; status: string };
 
-export function SettingsForm({ playbook: p, accounts }: { playbook: Playbook; accounts: Acc[] }) {
+export function SettingsForm({ playbook: p, accounts, activePainPoints }: { playbook: Playbook; accounts: Acc[]; activePainPoints: number }) {
   const [r, action, pending] = useActionState<ActionResult, FormData>(savePlaybook, {});
+  const [topics, setTopics] = useState(p.topic_source);
   const selected = new Set(p.target_account_ids);
   return (
     <form action={action} className="space-y-4">
@@ -25,6 +27,29 @@ export function SettingsForm({ playbook: p, accounts }: { playbook: Playbook; ac
       <div>
         <label className="label">Name</label>
         <input className="input" name="name" defaultValue={p.name} required />
+      </div>
+      <div>
+        <label className="label">Topics</label>
+        <div className="space-y-1 text-sm">
+          <label className="flex items-start gap-2">
+            <input type="radio" name="topic_source" value="brief" checked={topics === "brief"} onChange={() => setTopics("brief")} className="mt-1" />
+            <span>From the brief below: one set of candidates per run.</span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="radio"
+              name="topic_source"
+              value="audiences"
+              checked={topics === "audiences"}
+              onChange={() => setTopics("audiences")}
+              className="mt-1"
+            />
+            <span>
+              From <Link href="/audiences" className="underline">Audiences</Link>: one set of candidates for every active pain point
+              per run ({activePainPoints} active now). The brief below still sets the tone and format.
+            </span>
+          </label>
+        </div>
       </div>
       <div>
         <label className="label">Brief (system prompt)</label>
@@ -54,7 +79,7 @@ export function SettingsForm({ playbook: p, accounts }: { playbook: Playbook; ac
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
-          <label className="label">Candidates per run</label>
+          <label className="label">{topics === "audiences" ? "Candidates per pain point" : "Candidates per run"}</label>
           <select className="input" name="candidates_per_run" defaultValue={p.candidates_per_run}>
             {[1, 2, 3, 4].map((n) => (
               <option key={n} value={n}>
@@ -181,6 +206,7 @@ export function TemplateActions({ playbook: p }: { playbook: Playbook }) {
             <button className="btn" disabled={building || p.reference_media.length === 0}>
               {building ? "Queuing…" : hasTemplate ? "Rebuild template" : "Build template"}
             </button>
+            {p.reference_media.length === 0 && <span className="text-sm text-zinc-500">Upload the reference slides in step 1 first.</span>}
             <Msg r={buildR} />
           </div>
         </form>
@@ -197,6 +223,7 @@ export function GenerateNowButton({ playbook: p }: { playbook: Playbook }) {
       <button className="btn-primary" disabled={pending || p.template_status !== "approved"}>
         {pending ? "Queuing…" : "Generate candidates now"}
       </button>
+      {p.template_status !== "approved" && <span className="text-sm text-zinc-500">Approve a template in step 3 first.</span>}
       <Msg r={r} />
     </form>
   );

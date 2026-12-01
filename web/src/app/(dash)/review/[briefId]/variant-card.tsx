@@ -8,6 +8,7 @@ import {
   approveVariant,
   pickCandidate,
   regenerateVariant,
+  rejectCandidateSet,
   rejectVariant,
   saveVariant,
   unscheduleVariant,
@@ -39,6 +40,26 @@ export function PickCandidateButton({ briefId }: { briefId: string }) {
       <input type="hidden" name="brief_id" value={briefId} />
       <button className="btn-primary" disabled={pending}>
         {pending ? "Picking…" : "Use this one"}
+      </button>
+      <Msg r={r} />
+    </form>
+  );
+}
+
+export function RejectSetButton({ briefId, count }: { briefId: string; count: number }) {
+  const [r, action, pending] = useActionState<ActionResult, FormData>(rejectCandidateSet, {});
+  return (
+    <form action={action} className="text-right">
+      <input type="hidden" name="brief_id" value={briefId} />
+      <button
+        className="btn"
+        disabled={pending}
+        title={`Reject all ${count} candidates of this run`}
+        onClick={(e) => {
+          if (!confirm(`Reject all ${count} candidates of this run?`)) e.preventDefault();
+        }}
+      >
+        {pending ? "Rejecting…" : "None of these"}
       </button>
       <Msg r={r} />
     </form>

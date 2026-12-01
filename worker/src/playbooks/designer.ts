@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import {
   BUILTIN_PLACEHOLDERS,
   type Brand,
+  type CandidateTopic,
   type CandidatesOutput,
   CandidatesOutputSchema,
   CAROUSEL_MAX_SLIDES,
@@ -232,20 +233,35 @@ export interface CandidatesInput {
   template: CarouselTemplate;
   count: number;
   date: string;
-  /** Recent posts from this playbook, to avoid repeats. */
+  /** Recent posts from this playbook (for a topic: about the same pain point), to avoid repeats. */
   recent: { title: string; angle: string }[];
+  /** Set when the playbook takes its topics from audiences: every candidate is about this. */
+  topic?: CandidateTopic;
+}
+
+export function candidatesRequest(input: Pick<CandidatesInput, "count" | "date" | "recent" | "topic">): string {
+  const n = `${input.count} candidate carousel${input.count === 1 ? "" : "s"}`;
+  const ask = input.topic
+    ? `Write ${n} for ${input.date}, all for this audience and this pain point:
+
+<topic>
+<audience>${input.topic.audience}</audience>
+<who_they_are>${input.topic.audienceDescription || "(no description)"}</who_they_are>
+<pain_point>${input.topic.painPoint}</pain_point>
+</topic>
+
+Each candidate should make this audience feel understood: name the pain the way they would say it, then show a concrete way out that the product facts support. Give every candidate a clearly different angle on this pain point (a story, a myth to bust, a how-to, a surprising fact…), so the reviewer has a real choice.`
+    : `Write ${n} for ${input.date}. Each candidate takes a clearly different angle or topic, so the reviewer has a real choice.`;
+  const recent = input.recent.length
+    ? `\n\nRecent carousels${input.topic ? " about this pain point" : " from this playbook"} (don't repeat their angle or hook):\n${input.recent
+        .map((r) => `- ${r.title}: ${r.angle}`)
+        .join("\n")}`
+    : "";
+  return ask + recent;
 }
 
 export async function writeCandidates(call: StructuredStream, models: DesignerModels, input: CandidatesInput) {
-  const first: Anthropic.MessageParam = {
-    role: "user",
-    content: `Write ${input.count} candidate carousel${input.count === 1 ? "" : "s"} for ${input.date}. Each candidate takes a clearly different angle or topic, so the reviewer has a real choice.
-${
-  input.recent.length
-    ? `\nRecent carousels from this playbook (don't repeat their topic or hook):\n${input.recent.map((r) => `- ${r.title}: ${r.angle}`).join("\n")}\n`
-    : ""
-}`,
-  };
+  const first: Anthropic.MessageParam = { role: "user", content: candidatesRequest(input) };
   const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary };
   return validatedCall(
     call,

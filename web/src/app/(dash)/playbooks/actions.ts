@@ -5,6 +5,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireBrand } from "@/lib/auth";
+import { activePainPointCount } from "@/lib/playbooks";
 
 export type ActionResult = { ok?: string; error?: string };
 
@@ -49,6 +50,7 @@ const Settings = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1, "Name it").max(120),
   prompt: z.string().max(20000),
+  topic_source: z.enum(["brief", "audiences"]),
   accounts: z.array(z.string().uuid()),
   candidates_per_run: z.coerce.number().int().min(1).max(4),
   run_days: z.array(z.coerce.number().int().min(0).max(6)).min(1, "Pick at least one day"),
@@ -63,6 +65,7 @@ export async function savePlaybook(_prev: ActionResult, form: FormData): Promise
       id: form.get("id"),
       name: form.get("name"),
       prompt: form.get("prompt") ?? "",
+      topic_source: form.get("topic_source") ?? "brief",
       accounts: form.getAll("accounts"),
       candidates_per_run: form.get("candidates_per_run"),
       run_days: form.getAll("run_days"),
@@ -80,6 +83,7 @@ export async function savePlaybook(_prev: ActionResult, form: FormData): Promise
       .update({
         name: s.name,
         prompt: s.prompt,
+        topic_source: s.topic_source,
         target_account_ids: s.accounts,
         candidates_per_run: s.candidates_per_run,
         run_days: s.run_days,
@@ -150,6 +154,10 @@ export async function generateNow(_prev: ActionResult, form: FormData): Promise<
     const pb = await loadPlaybook(ctx, z.string().uuid().parse(form.get("id")));
     if (pb.template_status !== "approved") throw new Error("Approve the template first");
     if (pb.target_account_ids.length === 0) throw new Error("Pick at least one account first");
+    const perPainPoint = pb.topic_source === "audiences";
+    if (perPainPoint && (await activePainPointCount(ctx.supabase, ctx.brand.id)) === 0) {
+      throw new Error("Add an active pain point on the Audiences page first");
+    }
     const runKey = randomUUID();
     const { error } = await ctx.supabase.from("jobs").insert({
       owner_id: ctx.user.id,
@@ -160,7 +168,10 @@ export async function generateNow(_prev: ActionResult, form: FormData): Promise<
     });
     if (error) throw new Error(error.message);
     await ctx.supabase.from("audit_log").insert({ action: "playbook_run_requested", entity: "playbook", entity_id: pb.id });
-    return `Writing ${pb.candidates_per_run} candidate${pb.candidates_per_run === 1 ? "" : "s"}. They appear in the review queue in a few minutes.`;
+    const n = `${pb.candidates_per_run} candidate${pb.candidates_per_run === 1 ? "" : "s"}`;
+    return perPainPoint
+      ? `Writing ${n} for every active pain point that has nothing waiting for your pick. They appear in the review queue over the next minutes.`
+      : `Writing ${n}. They appear in the review queue in a few minutes.`;
   });
 }
 

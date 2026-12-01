@@ -213,3 +213,39 @@ export async function pickCandidate(_prev: ActionResult, form: FormData): Promis
     return { error: (e as Error).message };
   }
 }
+
+/**
+ * "None of these": reject every candidate of a playbook run that still waits for review.
+ * For a pain point, that clears the way for a fresh set on the next run.
+ */
+export async function rejectCandidateSet(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  try {
+    const ctx = await requireBrand();
+    const briefId = z.string().uuid().parse(form.get("brief_id"));
+    const { data: brief } = await ctx.supabase.from("briefs").select("id, candidate_group, pain_point_id").eq("id", briefId).maybeSingle();
+    if (!brief?.candidate_group) return { error: "This brief isn't a playbook candidate" };
+    const { data: set } = await ctx.supabase.from("briefs").select("id").eq("candidate_group", brief.candidate_group);
+    const ids = (set ?? []).map((b) => b.id as string);
+    const { data: rejected, error } = await ctx.supabase
+      .from("variants")
+      .update({ status: "rejected" })
+      .in("brief_id", ids)
+      .eq("status", "pending_review")
+      .select("id");
+    if (error) return { error: error.message };
+    await ctx.supabase.from("audit_log").insert({
+      action: "candidate_set_rejected",
+      entity: "brief",
+      entity_id: briefId,
+      data: { candidate_group: brief.candidate_group, briefs: ids, variants: rejected?.length ?? 0 },
+    });
+    refresh();
+    return {
+      ok: brief.pain_point_id
+        ? "Rejected. The next run writes a fresh set for this pain point."
+        : `Rejected ${ids.length} candidate${ids.length === 1 ? "" : "s"}.`,
+    };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}

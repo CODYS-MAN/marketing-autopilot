@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { requireBrand } from "@/lib/auth";
 import Link from "next/link";
-import { ApproveAllButton, PickCandidateButton, VariantCard } from "./variant-card";
+import { ApproveAllButton, PickCandidateButton, RejectSetButton, VariantCard } from "./variant-card";
 
 export default async function BriefReview({ params }: PageProps<"/review/[briefId]">) {
   const { briefId } = await params;
@@ -21,10 +21,23 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
 
   // Playbook candidates: the other candidates of the same run, and slides per locale.
   const { data: siblings } = brief.candidate_group
-    ? await supabase.from("briefs").select("id, title").eq("candidate_group", brief.candidate_group).order("created_at")
+    ? await supabase
+        .from("briefs")
+        .select("id, title, variants(status)")
+        .eq("candidate_group", brief.candidate_group)
+        .order("created_at")
+        .returns<{ id: string; title: string; variants: { status: string }[] }[]>()
     : { data: null };
+  const setWaiting = (siblings ?? []).some((s) => s.variants.some((v) => v.status === "pending_review"));
   const { data: playbook } = brief.playbook_id
     ? await supabase.from("playbooks").select("id, name").eq("id", brief.playbook_id).maybeSingle()
+    : { data: null };
+  const { data: painPoint } = brief.pain_point_id
+    ? await supabase
+        .from("pain_points")
+        .select("description, audiences(name)")
+        .eq("id", brief.pain_point_id)
+        .maybeSingle<{ description: string; audiences: { name: string } | null }>()
     : { data: null };
   const localeMedia = Object.entries(brief.locale_media ?? {}).filter(([, m]) => m.length > 0);
   const rows: { label: string | null; media: Brief["media"] }[] =
@@ -52,13 +65,21 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
             </Link>
           )}
           <h1 className="text-lg font-semibold">{brief.title || "Untitled brief"}</h1>
+          {painPoint && (
+            <p className="text-sm text-zinc-700">
+              For <span className="font-medium">{painPoint.audiences?.name ?? "an audience"}</span>: {painPoint.description}
+            </p>
+          )}
           <p className="text-sm text-zinc-500">
             {brief.media_kind} · {list.length} variant{list.length === 1 ? "" : "s"}
             {brief.status === "generating" && " · writing captions…"}
           </p>
           {brief.status === "failed" && <p className="mt-1 text-sm text-red-600">Generation failed: {brief.error}</p>}
         </div>
-        {pending > 0 && (brief.candidate_group ? <PickCandidateButton briefId={brief.id} /> : <ApproveAllButton briefId={brief.id} count={pending} />)}
+        <div className="flex flex-wrap items-start gap-2">
+          {brief.candidate_group && setWaiting && <RejectSetButton briefId={brief.id} count={siblings?.length ?? 1} />}
+          {pending > 0 && (brief.candidate_group ? <PickCandidateButton briefId={brief.id} /> : <ApproveAllButton briefId={brief.id} count={pending} />)}
+        </div>
       </div>
 
       {siblings && siblings.length > 1 && (

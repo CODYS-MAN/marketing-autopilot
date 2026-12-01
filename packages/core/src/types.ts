@@ -75,6 +75,8 @@ export interface Brief {
   /** Set on briefs a playbook generated; the candidates of one run share candidate_group. */
   playbook_id: string | null;
   candidate_group: string | null;
+  /** The pain point this candidate was written for (playbooks that take topics from audiences). */
+  pain_point_id: string | null;
   /** English master slide content (playbook briefs). */
   slides: Slide[] | null;
   /** Rendered slides per locale (playbook briefs); variants of that locale post these. */
@@ -125,8 +127,12 @@ export interface JobPayloads {
   publish_variant: { variant_id: string };
   refresh_ig_tokens: Record<string, never>;
   build_template: { playbook_id: string };
-  /** run_key doubles as the candidate_group of the briefs this run creates. */
-  generate_playbook_posts: { playbook_id: string; run_key: string };
+  /**
+   * run_key doubles as the candidate_group of the briefs this run creates. For a playbook that
+   * takes its topics from audiences, the job without pain_point_id starts one job per active
+   * pain point (each with its own run_key).
+   */
+  generate_playbook_posts: { playbook_id: string; run_key: string; pain_point_id?: string };
   run_playbooks: Record<string, never>;
 }
 

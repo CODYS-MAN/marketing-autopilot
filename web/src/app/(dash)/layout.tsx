@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 const NAV = [
   { href: "/review", label: "Review queue" },
   { href: "/playbooks", label: "Playbooks" },
+  { href: "/audiences", label: "Audiences" },
   { href: "/upload", label: "Upload" },
   { href: "/calendar", label: "Calendar" },
   { href: "/accounts", label: "Accounts" },

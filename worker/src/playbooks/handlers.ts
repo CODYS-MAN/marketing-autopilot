@@ -3,6 +3,7 @@ import {
   type Account,
   type Brand,
   type Brief,
+  type CandidateTopic,
   carouselDocuments,
   type GlossaryTermRow,
   glossaryForLocale,
@@ -137,17 +138,43 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
 // generate_playbook_posts
 // ---------------------------------------------------------------------------
 
-export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: { playbook_id: string; run_key: string }): Promise<void> {
+type PainPointWithAudience = { id: string; description: string; active: boolean; audiences: { name: string; description: string; active: boolean } };
+
+export async function handleGeneratePlaybookPosts(
+  deps: PlaybookDeps,
+  payload: { playbook_id: string; run_key: string; pain_point_id?: string },
+): Promise<void> {
   const { db } = deps;
   const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
   if (!pb.template || pb.template_status !== "approved") throw new PermanentJobError("Approve the playbook's template first");
   const template = pb.template;
-  const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
-  const glossary = await must<GlossaryTermRow[]>(db.from("glossary_terms").select("*").eq("brand_id", brand.id), "load glossary");
   const accounts = (
     await must<Account[]>(db.from("accounts").select("*").eq("brand_id", pb.brand_id).in("id", pb.target_account_ids), "load accounts")
   ).filter((a) => a.status !== "disconnected");
   if (accounts.length === 0) throw new PermanentJobError("Pick at least one account for this playbook");
+
+  // Topics from audiences: this job only starts one job per active pain point.
+  if (pb.topic_source === "audiences" && !payload.pain_point_id) {
+    await startPainPointRuns(db, pb);
+    return;
+  }
+  let topic: CandidateTopic | undefined;
+  if (payload.pain_point_id) {
+    const { data: pp, error } = await db
+      .from("pain_points")
+      .select("id, description, active, audiences!inner(name, description, active)")
+      .eq("id", payload.pain_point_id)
+      .eq("brand_id", pb.brand_id)
+      .maybeSingle<PainPointWithAudience>();
+    if (error) throw new Error(`load pain point: ${error.message}`);
+    if (!pp || !pp.active || !pp.audiences.active) {
+      log.info("pain point deleted or paused since the run started; skipping", { playbook: pb.id, pain_point: payload.pain_point_id });
+      return;
+    }
+    topic = { audience: pp.audiences.name, audienceDescription: pp.audiences.description, painPoint: pp.description };
+  }
+  const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
+  const glossary = await must<GlossaryTermRow[]>(db.from("glossary_terms").select("*").eq("brand_id", brand.id), "load glossary");
 
   // 1. Candidate slide content (one Claude call), persisted as briefs so a retry continues from here.
   let briefs = await must<Brief[]>(
@@ -155,8 +182,12 @@ export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: {
     "load run briefs",
   );
   if (briefs.length === 0) {
+    // Avoid repeats: earlier carousels about the same pain point, or else from this playbook.
+    const recentQuery = db.from("briefs").select("title, notes");
     const recent = await must<{ title: string; notes: string }[]>(
-      db.from("briefs").select("title, notes").eq("playbook_id", pb.id).order("created_at", { ascending: false }).limit(RECENT_FOR_DEDUPE),
+      (payload.pain_point_id ? recentQuery.eq("pain_point_id", payload.pain_point_id) : recentQuery.eq("playbook_id", pb.id))
+        .order("created_at", { ascending: false })
+        .limit(RECENT_FOR_DEDUPE),
       "load recent briefs",
     );
     const today = new Date().toISOString().slice(0, 10);
@@ -168,6 +199,7 @@ export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: {
       count: pb.candidates_per_run,
       date: today,
       recent: recent.map((r) => ({ title: r.title, angle: r.notes.split("\n")[0] ?? "" })),
+      topic,
     });
     if (issues.length) log.warn("candidates still have issues", { playbook: pb.id, issues });
     const rows = output.candidates.map((c) => ({
@@ -177,6 +209,7 @@ export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: {
       mode: "playbook",
       playbook_id: pb.id,
       candidate_group: payload.run_key,
+      ...(payload.pain_point_id ? { pain_point_id: payload.pain_point_id } : {}),
       title: c.title,
       notes: c.angle,
       slides: c.slides,
@@ -228,13 +261,85 @@ export async function handleGeneratePlaybookPosts(deps: PlaybookDeps, payload: {
     if (error && !error.message.includes("duplicate key")) throw new Error(`enqueue captions: ${error.message}`);
   }
 
-  await db.from("playbooks").update({ last_error: null }).eq("id", pb.id);
+  // The fan-out job keeps its note about skipped pain points; a plain run clears old errors.
+  if (!payload.pain_point_id) await db.from("playbooks").update({ last_error: null }).eq("id", pb.id);
   await audit(db, {
     owner_id: pb.owner_id,
     action: "playbook_candidates_generated",
     entity: "playbook",
     entity_id: pb.id,
-    data: { run_key: payload.run_key, candidates: briefs.length },
+    data: { run_key: payload.run_key, candidates: briefs.length, pain_point_id: payload.pain_point_id ?? null },
+  });
+}
+
+type RunBriefStatuses = BriefWithStatuses & { pain_point_id: string | null };
+
+/** Split pain points into those to write for now and those whose earlier set still waits for a pick. */
+export function painPointsToRun(ids: string[], briefs: RunBriefStatuses[]): { ready: string[]; waiting: string[] } {
+  const ready: string[] = [];
+  const waiting: string[] = [];
+  for (const id of ids) (openRunCount(briefs.filter((b) => b.pain_point_id === id)) > 0 ? waiting : ready).push(id);
+  return { ready, waiting };
+}
+
+/** One generate_playbook_posts job per active pain point that has nothing waiting for a pick. */
+async function startPainPointRuns(db: Db, pb: Playbook): Promise<void> {
+  const { data: points, error } = await db
+    .from("pain_points")
+    .select("id, description, active, audiences!inner(name, description, active)")
+    .eq("brand_id", pb.brand_id)
+    .eq("active", true)
+    .eq("audiences.active", true)
+    .order("created_at")
+    .returns<PainPointWithAudience[]>();
+  if (error) throw new Error(`load pain points: ${error.message}`);
+  if (!points?.length) {
+    await db
+      .from("playbooks")
+      .update({ last_error: "No active pain points. Add some on the Audiences page, or switch this playbook's topics back to its brief." })
+      .eq("id", pb.id);
+    return;
+  }
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const recent = await must<RunBriefStatuses[]>(
+    db
+      .from("briefs")
+      .select("pain_point_id, candidate_group, status, variants(status)")
+      .eq("playbook_id", pb.id)
+      .in("pain_point_id", points.map((p) => p.id))
+      .gte("created_at", since),
+    "load open sets",
+  );
+  const { ready, waiting } = painPointsToRun(
+    points.map((p) => p.id),
+    recent,
+  );
+  for (const id of ready) {
+    const { error: jobErr } = await db.from("jobs").insert({
+      owner_id: pb.owner_id,
+      type: "generate_playbook_posts",
+      payload: { playbook_id: pb.id, run_key: randomUUID(), pain_point_id: id },
+      max_attempts: 3,
+      // One live job per pain point, however many runs are started.
+      dedupe_key: `playbook:${pb.id}:pain:${id}`,
+    });
+    if (jobErr && !jobErr.message.includes("duplicate key")) throw new Error(`enqueue pain point run: ${jobErr.message}`);
+  }
+  const label = (id: string) => `"${points.find((p) => p.id === id)?.description.slice(0, 60) ?? id}"`;
+  await db
+    .from("playbooks")
+    .update({
+      last_error: waiting.length
+        ? `Skipped ${waiting.length} pain point${waiting.length === 1 ? "" : "s"} whose candidates still wait for your pick: ${waiting.map(label).join(", ")}.`
+        : null,
+    })
+    .eq("id", pb.id);
+  await audit(db, {
+    owner_id: pb.owner_id,
+    action: "playbook_pain_point_runs_started",
+    entity: "playbook",
+    entity_id: pb.id,
+    data: { started: ready.length, skipped: waiting.length },
   });
 }
 
@@ -286,7 +391,8 @@ export async function handleRunPlaybooks(db: Db, now: Date = new Date()): Promis
       db.from("briefs").select("candidate_group, status, variants(status)").eq("playbook_id", pb.id).gte("created_at", since),
       "load recent runs",
     );
-    if (openRunCount(recent) >= MAX_OPEN_RUNS) {
+    // Pain-point playbooks skip per pain point instead (see startPainPointRuns).
+    if (pb.topic_source !== "audiences" && openRunCount(recent) >= MAX_OPEN_RUNS) {
       skipped++;
       await db
         .from("playbooks")
