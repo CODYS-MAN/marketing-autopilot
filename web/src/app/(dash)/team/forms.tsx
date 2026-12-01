@@ -1,5 +1,6 @@
 "use client";
 import { useActionState } from "react";
+import { SubmitButton } from "@/components/submit-button";
 import { type ActionResult, inviteMember, removeMember, revokeInvite } from "./actions";
 
 function Msg({ r }: { r: ActionResult }) {
@@ -9,42 +10,38 @@ function Msg({ r }: { r: ActionResult }) {
 }
 
 export function InviteForm() {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(inviteMember, {});
+  const [r, action] = useActionState<ActionResult, FormData>(inviteMember, {});
   return (
     <form action={action} className="flex flex-wrap items-end gap-3">
       <div className="min-w-64 flex-1">
         <label className="label">Invite by email</label>
         <input className="input" type="email" name="email" placeholder="friend@example.com" required />
       </div>
-      <button className="btn-primary" disabled={pending}>
-        {pending ? "Inviting…" : "Invite"}
-      </button>
+      <SubmitButton className="btn-primary" pendingText="Inviting…">
+        Invite
+      </SubmitButton>
       <Msg r={r} />
     </form>
   );
 }
 
 export function RevokeInviteButton({ id }: { id: string }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(revokeInvite, {});
+  const [r, action] = useActionState<ActionResult, FormData>(revokeInvite, {});
   return (
     <form action={action} className="flex items-center gap-2">
       <input type="hidden" name="id" value={id} />
-      <button className="btn" disabled={pending}>
-        Revoke
-      </button>
+      <SubmitButton>Revoke</SubmitButton>
       <Msg r={r} />
     </form>
   );
 }
 
 export function RemoveMemberButton({ userId }: { userId: string }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(removeMember, {});
+  const [r, action] = useActionState<ActionResult, FormData>(removeMember, {});
   return (
     <form action={action} className="flex items-center gap-2">
       <input type="hidden" name="user_id" value={userId} />
-      <button className="btn-danger" disabled={pending}>
-        Remove
-      </button>
+      <SubmitButton className="btn-danger">Remove</SubmitButton>
       <Msg r={r} />
     </form>
   );

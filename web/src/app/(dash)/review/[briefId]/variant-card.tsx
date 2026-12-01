@@ -1,7 +1,9 @@
 "use client";
 import { composeCaption, EDITABLE_STATUSES, IG_LIMITS, type Variant } from "@ma/core";
 import { useActionState, useState } from "react";
+import { Working } from "@/components/spinner";
 import { StatusBadge } from "@/components/status-badge";
+import { SubmitButton } from "@/components/submit-button";
 import {
   type ActionResult,
   approveAll,
@@ -21,46 +23,45 @@ function Msg({ r }: { r: ActionResult }) {
 }
 
 export function ApproveAllButton({ briefId, count }: { briefId: string; count: number }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(approveAll, {});
+  const [r, action] = useActionState<ActionResult, FormData>(approveAll, {});
   return (
     <form action={action} className="text-right">
       <input type="hidden" name="brief_id" value={briefId} />
-      <button className="btn-primary" disabled={pending}>
-        {pending ? "Approving…" : `Approve all locales (${count})`}
-      </button>
+      <SubmitButton className="btn-primary" pendingText="Approving…">
+        Approve all locales ({count})
+      </SubmitButton>
       <Msg r={r} />
     </form>
   );
 }
 
 export function PickCandidateButton({ briefId }: { briefId: string }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(pickCandidate, {});
+  const [r, action] = useActionState<ActionResult, FormData>(pickCandidate, {});
   return (
     <form action={action} className="text-right">
       <input type="hidden" name="brief_id" value={briefId} />
-      <button className="btn-primary" disabled={pending}>
-        {pending ? "Picking…" : "Use this one"}
-      </button>
+      <SubmitButton className="btn-primary" pendingText="Picking…">
+        Use this one
+      </SubmitButton>
       <Msg r={r} />
     </form>
   );
 }
 
 export function RejectSetButton({ briefId, count }: { briefId: string; count: number }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(rejectCandidateSet, {});
+  const [r, action] = useActionState<ActionResult, FormData>(rejectCandidateSet, {});
   return (
     <form action={action} className="text-right">
       <input type="hidden" name="brief_id" value={briefId} />
-      <button
-        className="btn"
-        disabled={pending}
+      <SubmitButton
         title={`Reject all ${count} candidates of this run`}
+        pendingText="Rejecting…"
         onClick={(e) => {
           if (!confirm(`Reject all ${count} candidates of this run?`)) e.preventDefault();
         }}
       >
-        {pending ? "Rejecting…" : "None of these"}
-      </button>
+        None of these
+      </SubmitButton>
       <Msg r={r} />
     </form>
   );
@@ -102,7 +103,9 @@ export function VariantCard(props: {
       </div>
 
       {v.status === "draft" ? (
-        <p className="text-sm text-zinc-500">Writing{v.regen_note ? ` with your note: “${v.regen_note}”` : ""}…</p>
+        <p className="text-sm text-zinc-500">
+          <Working>Writing{v.regen_note ? ` with your note: “${v.regen_note}”` : ""}…</Working>
+        </p>
       ) : (
         <form action={approve} className="flex flex-col gap-2">
           <input type="hidden" name="id" value={v.id} />
@@ -145,26 +148,26 @@ export function VariantCard(props: {
 
           {editable && (
             <div className="flex flex-wrap gap-2">
-              <button className="btn-primary" disabled={busy}>
-                {approving ? "Approving…" : v.status === "failed" ? "Approve & retry" : "Approve"}
-              </button>
-              <button className="btn" formAction={save} disabled={busy}>
-                {saving ? "Saving…" : "Save edits"}
-              </button>
+              <SubmitButton className="btn-primary" formAction={approve} disabled={regening} pendingText="Approving…">
+                {v.status === "failed" ? "Approve & retry" : "Approve"}
+              </SubmitButton>
+              <SubmitButton formAction={save} disabled={regening} pendingText="Saving…">
+                Save edits
+              </SubmitButton>
               <button type="button" className="btn" onClick={() => setShowRegen((s) => !s)} disabled={busy}>
                 Regenerate…
               </button>
               {v.status !== "rejected" && (
-                <button className="btn-danger" formAction={reject} disabled={busy}>
+                <SubmitButton className="btn-danger" formAction={reject} disabled={regening} pendingText="Rejecting…">
                   Reject
-                </button>
+                </SubmitButton>
               )}
             </div>
           )}
           {(v.status === "scheduled" || v.status === "approved") && (
-            <button className="btn self-start" formAction={unschedule}>
+            <SubmitButton className="btn self-start" formAction={unschedule} pendingText="Unscheduling…">
               Unschedule & edit
-            </button>
+            </SubmitButton>
           )}
           <Msg r={approveR} />
           <Msg r={saveR} />
@@ -183,9 +186,9 @@ export function VariantCard(props: {
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
-          <button className="btn self-start" disabled={regening}>
-            {regening ? "Queuing…" : "Regenerate with note"}
-          </button>
+          <SubmitButton className="btn self-start" pendingText="Queuing…">
+            Regenerate with note
+          </SubmitButton>
           <Msg r={regenR} />
         </form>
       )}

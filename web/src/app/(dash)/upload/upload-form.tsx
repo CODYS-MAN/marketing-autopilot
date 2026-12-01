@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { Spinner } from "@/components/spinner";
 import { createClient } from "@/lib/supabase/browser";
 import { createBrief } from "./actions";
 
@@ -109,6 +110,7 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
       </div>
       <div className="flex items-center gap-3">
         <button className="btn-primary" disabled={!files.length || !!shapeError || selected.size === 0 || !!busy}>
+          {busy && <Spinner />}
           {busy ?? "Generate captions"}
         </button>
         {error && <span className="text-sm text-red-600">{error}</span>}

@@ -1,5 +1,6 @@
 import type { Playbook } from "@ma/core";
 import Link from "next/link";
+import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
 import { scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
 import { createPlaybook } from "./actions";
@@ -38,7 +39,9 @@ export default async function PlaybooksPage() {
           <label className="label">New carousel playbook</label>
           <input className="input" name="name" placeholder="e.g. Exam tips carousel" required />
         </div>
-        <button className="btn-primary">Create</button>
+        <SubmitButton className="btn-primary" pendingText="Creating…">
+          Create
+        </SubmitButton>
       </form>
     </div>
   );

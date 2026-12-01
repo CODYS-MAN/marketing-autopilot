@@ -2,6 +2,8 @@
 import type { Playbook } from "@ma/core";
 import Link from "next/link";
 import { useActionState, useState } from "react";
+import { Spinner } from "@/components/spinner";
+import { SubmitButton } from "@/components/submit-button";
 import { createClient } from "@/lib/supabase/browser";
 import { type ActionResult, approveTemplate, generateNow, requestTemplateBuild, savePlaybook, setReferences } from "../actions";
 
@@ -18,7 +20,7 @@ function Msg({ r }: { r: ActionResult }) {
 type Acc = { id: string; handle: string; locale: string; status: string };
 
 export function SettingsForm({ playbook: p, accounts, activePainPoints }: { playbook: Playbook; accounts: Acc[]; activePainPoints: number }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(savePlaybook, {});
+  const [r, action] = useActionState<ActionResult, FormData>(savePlaybook, {});
   const [topics, setTopics] = useState(p.topic_source);
   const selected = new Set(p.target_account_ids);
   return (
@@ -109,9 +111,9 @@ export function SettingsForm({ playbook: p, accounts, activePainPoints }: { play
         Run on this schedule (needs an approved template)
       </label>
       <div className="flex items-center gap-3">
-        <button className="btn-primary" disabled={pending}>
-          {pending ? "Saving…" : "Save"}
-        </button>
+        <SubmitButton className="btn-primary" pendingText="Saving…">
+          Save
+        </SubmitButton>
         <Msg r={r} />
       </div>
     </form>
@@ -169,6 +171,7 @@ export function ReferenceUploader({ playbookId, userId, count }: { playbookId: s
       {problem && <p className="text-sm text-red-600">{problem}</p>}
       <div className="flex items-center gap-3">
         <button type="button" className="btn" onClick={upload} disabled={!files.length || !!problem || !!busy}>
+          {busy && <Spinner />}
           {busy ?? `Upload ${files.length || ""} slide${files.length === 1 ? "" : "s"}`}
         </button>
         <Msg r={r} />
@@ -178,17 +181,17 @@ export function ReferenceUploader({ playbookId, userId, count }: { playbookId: s
 }
 
 export function TemplateActions({ playbook: p }: { playbook: Playbook }) {
-  const [buildR, build, building] = useActionState<ActionResult, FormData>(requestTemplateBuild, {});
-  const [approveR, approve, approving] = useActionState<ActionResult, FormData>(approveTemplate, {});
+  const [buildR, build] = useActionState<ActionResult, FormData>(requestTemplateBuild, {});
+  const [approveR, approve] = useActionState<ActionResult, FormData>(approveTemplate, {});
   const hasTemplate = !!p.template;
   return (
     <div className="space-y-3">
       {p.template_status === "ready" && (
         <form action={approve} className="flex items-center gap-3">
           <input type="hidden" name="id" value={p.id} />
-          <button className="btn-primary" disabled={approving}>
-            {approving ? "Approving…" : "Approve template"}
-          </button>
+          <SubmitButton className="btn-primary" pendingText="Approving…">
+            Approve template
+          </SubmitButton>
           <Msg r={approveR} />
         </form>
       )}
@@ -203,9 +206,9 @@ export function TemplateActions({ playbook: p }: { playbook: Playbook }) {
             />
           )}
           <div className="flex items-center gap-3">
-            <button className="btn" disabled={building || p.reference_media.length === 0}>
-              {building ? "Queuing…" : hasTemplate ? "Rebuild template" : "Build template"}
-            </button>
+            <SubmitButton disabled={p.reference_media.length === 0} pendingText="Queuing…">
+              {hasTemplate ? "Rebuild template" : "Build template"}
+            </SubmitButton>
             {p.reference_media.length === 0 && <span className="text-sm text-zinc-500">Upload the reference slides in step 1 first.</span>}
             <Msg r={buildR} />
           </div>
@@ -216,13 +219,13 @@ export function TemplateActions({ playbook: p }: { playbook: Playbook }) {
 }
 
 export function GenerateNowButton({ playbook: p }: { playbook: Playbook }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(generateNow, {});
+  const [r, action] = useActionState<ActionResult, FormData>(generateNow, {});
   return (
     <form action={action} className="flex items-center gap-3">
       <input type="hidden" name="id" value={p.id} />
-      <button className="btn-primary" disabled={pending || p.template_status !== "approved"}>
-        {pending ? "Queuing…" : "Generate candidates now"}
-      </button>
+      <SubmitButton className="btn-primary" disabled={p.template_status !== "approved"} pendingText="Queuing…">
+        Generate candidates now
+      </SubmitButton>
       {p.template_status !== "approved" && <span className="text-sm text-zinc-500">Approve a template in step 3 first.</span>}
       <Msg r={r} />
     </form>

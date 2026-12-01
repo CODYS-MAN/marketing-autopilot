@@ -2,6 +2,8 @@ import type { Playbook, VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { Working } from "@/components/spinner";
+import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
 import { activePainPointCount, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
 import { deletePlaybook } from "../actions";
@@ -32,6 +34,13 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
     .order("created_at", { ascending: false })
     .limit(40)
     .returns<RunBrief[]>();
+  // Runs you started that the worker hasn't finished yet (no candidates to show for them yet).
+  const { count: liveRuns } = await supabase
+    .from("jobs")
+    .select("id", { count: "exact", head: true })
+    .eq("type", "generate_playbook_posts")
+    .in("status", ["queued", "running"])
+    .eq("payload->>playbook_id", p.id);
 
   const paths = [...p.reference_media, ...p.template_sample].map((m) => m.path);
   const { data: signed } = paths.length ? await supabase.storage.from("media").createSignedUrls(paths, 3600) : { data: [] };
@@ -42,7 +51,8 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
     const key = b.candidate_group ?? b.id;
     runs.set(key, [...(runs.get(key) ?? []), b]);
   }
-  const busy = p.template_status === "building" || (briefs ?? []).some((b) => b.status === "generating");
+  const writing = (liveRuns ?? 0) > 0 || (briefs ?? []).some((b) => b.status === "generating");
+  const busy = p.template_status === "building" || writing;
   const timezones = Intl.supportedValuesOf("timeZone");
 
   return (
@@ -65,7 +75,9 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
         </div>
         <form action={deletePlaybook}>
           <input type="hidden" name="id" value={p.id} />
-          <button className="btn-danger">Delete playbook</button>
+          <SubmitButton className="btn-danger" pendingText="Deleting…">
+            Delete playbook
+          </SubmitButton>
         </form>
       </div>
 
@@ -94,7 +106,11 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
           Claude studies the reference and builds a slide template, then renders a sample carousel and corrects it against the
           reference. Approve it once; every future carousel uses it.
         </p>
-        {p.template_status === "building" && <p className="text-sm text-zinc-600">Building… this takes a few minutes. The page refreshes on its own.</p>}
+        {p.template_status === "building" && (
+          <p className="text-sm text-zinc-600">
+            <Working>Building… this takes a few minutes. The page refreshes on its own.</Working>
+          </p>
+        )}
         {p.template_error && (
           <p className={`rounded p-2 text-sm ${p.template_status === "failed" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
             {p.template_error}
@@ -142,6 +158,11 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
         </p>
         {p.last_error && <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">{p.last_error}</p>}
         <GenerateNowButton playbook={p} />
+        {writing && (
+          <p className="text-sm text-zinc-600">
+            <Working>Writing candidates… they appear below and in the review queue. This page refreshes on its own.</Working>
+          </p>
+        )}
         {runs.size > 0 && (
           <div className="divide-y divide-zinc-100 rounded border border-zinc-200">
             {[...runs.values()].map((list) => {
@@ -169,7 +190,7 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
                       </Link>
                     ))}
                   </div>
-                  <span className="text-xs text-zinc-600">{label}</span>
+                  <span className="text-xs text-zinc-600">{label === "generating…" ? <Working>generating…</Working> : label}</span>
                 </div>
               );
             })}

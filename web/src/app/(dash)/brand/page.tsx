@@ -1,4 +1,5 @@
 import type { Brand, GlossaryTermRow } from "@ma/core";
+import { SubmitButton } from "@/components/submit-button";
 import { requireUser } from "@/lib/auth";
 import { deleteGlossaryTerm } from "./actions";
 import { BrandForm, GlossaryForm } from "./forms";
@@ -51,7 +52,7 @@ export default async function BrandPage() {
                     <td className="text-right">
                       <form action={deleteGlossaryTerm}>
                         <input type="hidden" name="id" value={t.id} />
-                        <button className="text-xs text-red-600 hover:underline">Remove</button>
+                        <SubmitButton className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline">Remove</SubmitButton>
                       </form>
                     </td>
                   </tr>

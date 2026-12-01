@@ -1,5 +1,8 @@
 import type { Audience, PainPoint, VariantStatus } from "@ma/core";
 import Link from "next/link";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { Working } from "@/components/spinner";
+import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
 import { deleteAudience, deletePainPoint, setAudienceActive, setPainPointActive } from "./actions";
 import { AddAudienceForm, AddPainPointsForm, AudienceEditForm, PainPointEditForm } from "./forms";
@@ -38,12 +41,12 @@ function ToggleButton({ action, id, active }: { action: (form: FormData) => Prom
     <form action={action}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="active" value={active ? "false" : "true"} />
-      <button
-        className={`rounded-full px-2 py-0.5 text-xs font-medium ${active ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200" : "bg-zinc-200 text-zinc-600 hover:bg-zinc-300"}`}
+      <SubmitButton
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium disabled:opacity-70 ${active ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200" : "bg-zinc-200 text-zinc-600 hover:bg-zinc-300"}`}
         title={active ? "Click to pause" : "Click to activate"}
       >
         {active ? "Active" : "Paused"}
-      </button>
+      </SubmitButton>
     </form>
   );
 }
@@ -59,6 +62,7 @@ export default async function AudiencesPage() {
     .eq("topic_source", "audiences")
     .order("created_at");
   const sets = await recentSets(supabase, (points ?? []).map((p) => p.id));
+  const busy = sets.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft"));
 
   const activeAudiences = new Set((audiences ?? []).filter((a) => a.active).map((a) => a.id));
   const activeCount = (points ?? []).filter((p) => p.active && activeAudiences.has(p.audience_id)).length;
@@ -66,6 +70,7 @@ export default async function AudiencesPage() {
 
   return (
     <div className="space-y-4">
+      {busy && <AutoRefresh ms={5000} />}
       <div>
         <h1 className="text-lg font-semibold">Audiences</h1>
         <p className="text-sm text-zinc-500">
@@ -108,7 +113,7 @@ export default async function AudiencesPage() {
                 <ToggleButton action={setAudienceActive} id={a.id} active={a.active} />
                 <form action={deleteAudience}>
                   <input type="hidden" name="id" value={a.id} />
-                  <button className="btn-danger text-sm">Delete</button>
+                  <SubmitButton className="btn-danger text-sm">Delete</SubmitButton>
                 </form>
               </div>
             </div>
@@ -124,14 +129,14 @@ export default async function AudiencesPage() {
                     <PainPointEditForm id={p.id} description={p.description} />
                     {open && (
                       <Link href={`/review/${open.briefId}`} className="text-xs text-indigo-700 underline">
-                        {open.generating ? "writing candidates…" : "candidates waiting for your pick →"}
+                        {open.generating ? <Working>writing candidates…</Working> : "candidates waiting for your pick →"}
                       </Link>
                     )}
                     <form action={deletePainPoint}>
                       <input type="hidden" name="id" value={p.id} />
-                      <button className="text-xs text-zinc-500 hover:text-red-600" title="Delete pain point">
+                      <SubmitButton className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-red-600" title="Delete pain point">
                         Delete
-                      </button>
+                      </SubmitButton>
                     </form>
                   </div>
                 );

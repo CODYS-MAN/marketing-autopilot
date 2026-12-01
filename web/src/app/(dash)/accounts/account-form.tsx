@@ -1,12 +1,13 @@
 "use client";
 import type { Account } from "@ma/core";
 import { useActionState } from "react";
+import { SubmitButton } from "@/components/submit-button";
 import { type FormState, saveAccount } from "./actions";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function AccountSettingsForm({ account }: { account: Account }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(saveAccount, {});
+  const [state, action] = useActionState<FormState, FormData>(saveAccount, {});
   const times = account.slots.map((s) => s.time).join(", ");
   const days = new Set(account.slots[0]?.days ?? [0, 1, 2, 3, 4, 5, 6]);
   return (
@@ -34,7 +35,7 @@ export function AccountSettingsForm({ account }: { account: Account }) {
         ))}
       </div>
       <div className="flex items-center gap-3">
-        <button className="btn" disabled={pending}>{pending ? "Saving…" : "Save"}</button>
+        <SubmitButton pendingText="Saving…">Save</SubmitButton>
         {state.ok && <span className="text-sm text-emerald-700">Saved.</span>}
         {state.error && <span className="text-sm text-red-600">{state.error}</span>}
       </div>

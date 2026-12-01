@@ -1,4 +1,5 @@
 import { type Account, COMMON_LOCALES } from "@ma/core";
+import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
 import { disconnectAccount } from "./actions";
 import { AccountSettingsForm } from "./account-form";
@@ -70,7 +71,9 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
               )}
               <form action={disconnectAccount}>
                 <input type="hidden" name="id" value={a.id} />
-                <button className="btn-danger">Disconnect</button>
+                <SubmitButton className="btn-danger" pendingText="Disconnecting…">
+                  Disconnect
+                </SubmitButton>
               </form>
             </div>
           </div>

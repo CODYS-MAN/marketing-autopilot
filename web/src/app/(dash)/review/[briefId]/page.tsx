@@ -1,6 +1,7 @@
 import { type Account, type Brief, formatInAccountTz, toLocalInputValue, type Variant } from "@ma/core";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { Working } from "@/components/spinner";
 import { requireBrand } from "@/lib/auth";
 import Link from "next/link";
 import { ApproveAllButton, PickCandidateButton, RejectSetButton, VariantCard } from "./variant-card";
@@ -72,7 +73,12 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
           )}
           <p className="text-sm text-zinc-500">
             {brief.media_kind} · {list.length} variant{list.length === 1 ? "" : "s"}
-            {brief.status === "generating" && " · writing captions…"}
+            {brief.status === "generating" && (
+              <>
+                {" · "}
+                <Working>writing captions…</Working>
+              </>
+            )}
           </p>
           {brief.status === "failed" && <p className="mt-1 text-sm text-red-600">Generation failed: {brief.error}</p>}
         </div>
@@ -124,7 +130,9 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
       </div>
 
       {list.length === 0 && brief.status === "generating" && (
-        <div className="card text-sm text-zinc-500">Claude is writing the captions. This page refreshes on its own.</div>
+        <div className="card text-sm text-zinc-500">
+          <Working>Claude is writing the captions. This page refreshes on its own.</Working>
+        </div>
       )}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {list.map((v) => {

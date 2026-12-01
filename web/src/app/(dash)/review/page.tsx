@@ -2,6 +2,7 @@ import type { Brief, VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { requireBrand } from "@/lib/auth";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { Working } from "@/components/spinner";
 
 export default async function ReviewIndex() {
   const { supabase } = await requireBrand();
@@ -48,7 +49,11 @@ export default async function ReviewIndex() {
                 )}
               </div>
               <div className="flex flex-wrap justify-end gap-2 text-xs">
-                {b.status === "generating" && <span className="rounded-full bg-zinc-100 px-2 py-0.5">generating…</span>}
+                {b.status === "generating" && (
+                  <span className="rounded-full bg-zinc-100 px-2 py-0.5">
+                    <Working>generating…</Working>
+                  </span>
+                )}
                 {b.status === "failed" && <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">failed</span>}
                 {pending > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">{pending} to review</span>}
                 {count("scheduled") > 0 && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">{count("scheduled")} scheduled</span>}

@@ -1,10 +1,11 @@
 "use client";
 import type { Brand } from "@ma/core";
 import { useActionState } from "react";
+import { SubmitButton } from "@/components/submit-button";
 import { addGlossaryTerm, type FormState, saveBrand } from "./actions";
 
 export function BrandForm({ brand }: { brand: Brand | null }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(saveBrand, {});
+  const [state, action] = useActionState<FormState, FormData>(saveBrand, {});
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="id" value={brand?.id ?? ""} />
@@ -43,7 +44,9 @@ export function BrandForm({ brand }: { brand: Brand | null }) {
         <p className="help">Suggestions for Claude; it tunes hashtags per locale.</p>
       </div>
       <div className="flex items-center gap-3">
-        <button className="btn-primary" disabled={pending}>{pending ? "Saving…" : brand ? "Save brand kit" : "Create brand"}</button>
+        <SubmitButton className="btn-primary" pendingText="Saving…">
+          {brand ? "Save brand kit" : "Create brand"}
+        </SubmitButton>
         {state.ok && <span className="text-sm text-emerald-700">Saved.</span>}
         {state.error && <span className="text-sm text-red-600">{state.error}</span>}
       </div>
@@ -52,7 +55,7 @@ export function BrandForm({ brand }: { brand: Brand | null }) {
 }
 
 export function GlossaryForm({ brandId }: { brandId: string }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(addGlossaryTerm, {});
+  const [state, action] = useActionState<FormState, FormData>(addGlossaryTerm, {});
   return (
     <form action={action} className="grid grid-cols-2 gap-2">
       <input type="hidden" name="brand_id" value={brandId} />
@@ -61,7 +64,7 @@ export function GlossaryForm({ brandId }: { brandId: string }) {
       <input className="input" name="locale" placeholder="Locale (optional)" />
       <input className="input" name="note" placeholder="Note (optional)" />
       <div className="col-span-2 flex items-center gap-3">
-        <button className="btn" disabled={pending}>Add term</button>
+        <SubmitButton pendingText="Adding…">Add term</SubmitButton>
         {state.error && <span className="text-sm text-red-600">{state.error}</span>}
       </div>
     </form>

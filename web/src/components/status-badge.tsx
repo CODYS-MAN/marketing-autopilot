@@ -1,4 +1,5 @@
 import type { VariantStatus } from "@ma/core";
+import { Spinner } from "./spinner";
 
 const STYLES: Record<VariantStatus, string> = {
   draft: "bg-zinc-100 text-zinc-600",
@@ -23,5 +24,11 @@ const LABELS: Record<VariantStatus, string> = {
 };
 
 export function StatusBadge({ status }: { status: VariantStatus }) {
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[status]}`}>{LABELS[status]}</span>;
+  const working = status === "draft" || status === "publishing";
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[status]}`}>
+      {working && <Spinner className="size-3" />}
+      {LABELS[status]}
+    </span>
+  );
 }

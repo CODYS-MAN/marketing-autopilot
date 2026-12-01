@@ -1,5 +1,6 @@
 "use client";
 import { useActionState } from "react";
+import { SubmitButton } from "@/components/submit-button";
 import { type ActionResult, addAudience, addPainPoints, saveAudience, savePainPoint } from "./actions";
 
 function Msg({ r }: { r: ActionResult }) {
@@ -9,7 +10,7 @@ function Msg({ r }: { r: ActionResult }) {
 }
 
 export function AddAudienceForm() {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(addAudience, {});
+  const [r, action] = useActionState<ActionResult, FormData>(addAudience, {});
   return (
     <form action={action} className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-3">
@@ -23,9 +24,9 @@ export function AddAudienceForm() {
         </div>
       </div>
       <div className="flex items-center gap-3">
-        <button className="btn-primary" disabled={pending}>
-          {pending ? "Adding…" : "Add audience"}
-        </button>
+        <SubmitButton className="btn-primary" pendingText="Adding…">
+          Add audience
+        </SubmitButton>
         <Msg r={r} />
       </div>
     </form>
@@ -33,16 +34,14 @@ export function AddAudienceForm() {
 }
 
 export function AudienceEditForm({ id, name, description }: { id: string; name: string; description: string }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(saveAudience, {});
+  const [r, action] = useActionState<ActionResult, FormData>(saveAudience, {});
   return (
     <form action={action} className="grid flex-1 gap-2 sm:grid-cols-3">
       <input type="hidden" name="id" value={id} />
       <input className="input font-medium" name="name" defaultValue={name} aria-label="Audience name" required />
       <input className="input sm:col-span-2" name="description" defaultValue={description} placeholder="Who they are" aria-label="Who they are" />
       <div className="flex items-center gap-3 sm:col-span-3">
-        <button className="btn" disabled={pending}>
-          {pending ? "Saving…" : "Save"}
-        </button>
+        <SubmitButton pendingText="Saving…">Save</SubmitButton>
         <Msg r={r} />
       </div>
     </form>
@@ -50,7 +49,7 @@ export function AudienceEditForm({ id, name, description }: { id: string; name: 
 }
 
 export function AddPainPointsForm({ audienceId }: { audienceId: string }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(addPainPoints, {});
+  const [r, action] = useActionState<ActionResult, FormData>(addPainPoints, {});
   return (
     <form action={action} className="space-y-2" key={r.ok ?? "form"}>
       <input type="hidden" name="audience_id" value={audienceId} />
@@ -60,9 +59,7 @@ export function AddPainPointsForm({ audienceId }: { audienceId: string }) {
         placeholder={"One pain point per line, in their words, e.g.\nI open TikTok to check one thing and lose an hour\nI reread my notes but forget everything by the exam"}
       />
       <div className="flex items-center gap-3">
-        <button className="btn" disabled={pending}>
-          {pending ? "Adding…" : "Add pain points"}
-        </button>
+        <SubmitButton pendingText="Adding…">Add pain points</SubmitButton>
         <Msg r={r} />
       </div>
     </form>
@@ -70,14 +67,12 @@ export function AddPainPointsForm({ audienceId }: { audienceId: string }) {
 }
 
 export function PainPointEditForm({ id, description }: { id: string; description: string }) {
-  const [r, action, pending] = useActionState<ActionResult, FormData>(savePainPoint, {});
+  const [r, action] = useActionState<ActionResult, FormData>(savePainPoint, {});
   return (
     <form action={action} className="flex min-w-0 flex-1 items-center gap-2">
       <input type="hidden" name="id" value={id} />
       <input className="input text-sm" name="description" defaultValue={description} aria-label="Pain point" required />
-      <button className="btn text-sm" disabled={pending}>
-        {pending ? "…" : "Save"}
-      </button>
+      <SubmitButton className="btn text-sm">Save</SubmitButton>
       {r.error && <Msg r={r} />}
     </form>
   );
