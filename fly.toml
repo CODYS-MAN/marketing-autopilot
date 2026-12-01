@@ -1,0 +1,27 @@
+# Fly.io: the background worker only (the website runs on Netlify). Deploy from the repo root:
+#   fly deploy --ha=false
+# Secrets (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ANTHROPIC_API_KEY) are set with `fly secrets`.
+app = "flashblock-worker"
+# Close to the Supabase database (eu-west-1, Ireland).
+primary_region = "lhr"
+
+# On a deploy or restart the worker stops taking jobs and finishes the one it is on.
+kill_signal = "SIGTERM"
+kill_timeout = 300
+
+# 512 MB is enough: a carousel run peaked at about 310 MB in a local test. Spare memory on disk,
+# so an unusually big render slows down instead of crashing.
+swap_size_mb = 512
+
+[build]
+  dockerfile = "worker/Dockerfile"
+
+# No [http_service]: the worker only connects out (Supabase, Claude, Instagram), so the Machine
+# gets no public address and nothing can reach it from outside.
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -46,7 +46,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     log.info(`received ${sig}, finishing current job`);
     controller.abort();
-    void renderer.close();
   });
 }
 
@@ -84,3 +83,5 @@ await runLoop(db, {
     },
   },
 });
+// Close Chrome only once the current job is done, so a deploy doesn't cut off a render.
+await renderer.close();
