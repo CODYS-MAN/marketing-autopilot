@@ -2,6 +2,7 @@
 import type { Playbook } from "@ma/core";
 import Link from "next/link";
 import { useActionState, useState } from "react";
+import { FilePicker } from "@/components/file-picker";
 import { Spinner } from "@/components/spinner";
 import { SubmitButton } from "@/components/submit-button";
 import { createClient } from "@/lib/supabase/browser";
@@ -158,22 +159,29 @@ export function ReferenceUploader({ playbookId, userId, count }: { playbookId: s
 
   return (
     <div className="space-y-2">
-      <input
-        type="file"
+      <FilePicker
+        files={files}
+        onPick={(list) => {
+          setR({});
+          setFiles([...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })));
+        }}
         accept="image/png,image/jpeg,image/webp"
-        multiple
-        onChange={(e) => setFiles([...(e.target.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))}
-        className="text-sm"
+        label={count ? "Choose new slides" : "Choose slides"}
+        hint="PNG, JPEG or WebP, up to 5 MB each"
+        numbered
+        disabled={!!busy}
       />
       <p className="help">
         Select every slide of one carousel. They&apos;re used in file-name order{count ? "; uploading replaces the current reference" : ""}.
       </p>
       {problem && <p className="text-sm text-red-600">{problem}</p>}
       <div className="flex items-center gap-3">
-        <button type="button" className="btn" onClick={upload} disabled={!files.length || !!problem || !!busy}>
-          {busy && <Spinner />}
-          {busy ?? `Upload ${files.length || ""} slide${files.length === 1 ? "" : "s"}`}
-        </button>
+        {files.length > 0 && (
+          <button type="button" className="btn-primary" onClick={upload} disabled={!!problem || !!busy}>
+            {busy && <Spinner />}
+            {busy ?? `Upload ${files.length} slide${files.length === 1 ? "" : "s"}`}
+          </button>
+        )}
         <Msg r={r} />
       </div>
     </div>

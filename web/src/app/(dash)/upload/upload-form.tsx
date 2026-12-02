@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { FilePicker } from "@/components/file-picker";
 import { Spinner } from "@/components/spinner";
 import { createClient } from "@/lib/supabase/browser";
 import { createBrief } from "./actions";
@@ -26,9 +27,6 @@ type Reel = { url: string; duration: number; width: number; height: number; fram
 function safeName(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-80);
 }
-
-const fileSize = (bytes: number) =>
-  bytes < 1_048_576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -99,7 +97,6 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
   /** Index of the frame used as cover, or "custom" for an uploaded image. */
   const [cover, setCover] = useState<number | "custom">(0);
   const [customCover, setCustomCover] = useState<{ file: File; url: string } | null>(null);
-  const [dragging, setDragging] = useState(false);
 
   const bad = files.filter((f) => !ALLOWED[f.type]);
   const videos = files.filter((f) => ALLOWED[f.type] === "video").length;
@@ -192,46 +189,14 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
     <form onSubmit={submit} className="card space-y-4">
       <div>
         <div className="label">Media</div>
-        <label
-          className={`flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center focus-within:ring-2 focus-within:ring-indigo-500 ${
-            dragging ? "border-indigo-500 bg-indigo-50" : "border-zinc-300 bg-zinc-50 hover:border-indigo-400 hover:bg-indigo-50/50"
-          }`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            void pickFiles([...e.dataTransfer.files]);
-          }}
-        >
-          <span className="btn-primary">{files.length ? "Choose other files" : "Choose a video or images"}</span>
-          <span className="text-xs text-zinc-500">or drop them here · one MP4/MOV for a reel, JPEGs for a post or carousel</span>
-          <input
-            type="file"
-            multiple
-            accept="image/jpeg,video/mp4,video/quicktime"
-            className="sr-only"
-            onChange={(e) => {
-              void pickFiles([...(e.target.files ?? [])]);
-              e.target.value = ""; // picking the same file again still counts as a change
-            }}
-          />
-        </label>
-        {files.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            {files.map((f) => (
-              <span key={f.name + f.size} className="text-zinc-700">
-                {f.name} <span className="text-zinc-400">· {fileSize(f.size)}</span>
-              </span>
-            ))}
-            <button type="button" className="text-xs text-zinc-500 underline hover:text-zinc-800" onClick={() => void pickFiles([])}>
-              Clear
-            </button>
-          </div>
-        )}
+        <FilePicker
+          files={files}
+          onPick={(list) => void pickFiles(list)}
+          accept="image/jpeg,video/mp4,video/quicktime"
+          label="Choose a video or images"
+          hint="one MP4/MOV for a reel, JPEGs for a post or carousel"
+          disabled={!!busy}
+        />
         <p className="help">
           {kind
             ? `Will post as: ${kind}${kind === "carousel" ? ` (${files.length} items)` : ""}${reel && !reel.frameError ? ` · ${mmss(reel.duration)} · ${reel.width}×${reel.height}` : ""}.`
