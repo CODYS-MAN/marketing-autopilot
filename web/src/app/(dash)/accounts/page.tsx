@@ -1,8 +1,6 @@
 import { type Account, COMMON_LOCALES } from "@ma/core";
-import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
-import { disconnectAccount } from "./actions";
-import { AccountSettingsForm } from "./account-form";
+import { AccountSettingsForm, DisconnectButton } from "./account-form";
 
 export default async function AccountsPage({ searchParams }: PageProps<"/accounts">) {
   const { supabase } = await requireBrand();
@@ -66,15 +64,15 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
             {a.last_error && <p className="mb-3 rounded bg-red-50 p-2 text-xs text-red-700">{a.last_error}</p>}
             <AccountSettingsForm account={a} />
             <div className="mt-3 flex gap-2 border-t border-zinc-100 pt-3">
-              {a.status !== "connected" && (
-                <a href="/api/instagram/connect" className="btn">Reconnect</a>
-              )}
-              <form action={disconnectAccount}>
-                <input type="hidden" name="id" value={a.id} />
-                <SubmitButton className="btn-danger" pendingText="Disconnecting…">
-                  Disconnect
-                </SubmitButton>
-              </form>
+              {/* Also for a working account: picks up permissions added in Meta, keeps its posts. */}
+              <a
+                href="/api/instagram/connect"
+                className={a.status === "connected" ? "btn" : "btn-primary"}
+                title="Sign in with Instagram again, e.g. after adding permissions in Meta. Posts and settings are kept."
+              >
+                Reconnect
+              </a>
+              {a.status !== "disconnected" && <DisconnectButton id={a.id} handle={a.handle} />}
             </div>
           </div>
         ))}

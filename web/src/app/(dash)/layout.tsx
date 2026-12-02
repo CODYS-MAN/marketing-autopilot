@@ -7,6 +7,7 @@ const NAV = [
   { href: "/audiences", label: "Audiences" },
   { href: "/upload", label: "Upload" },
   { href: "/calendar", label: "Calendar" },
+  { href: "/stats", label: "Stats" },
   { href: "/accounts", label: "Accounts" },
   { href: "/brand", label: "Brand kit" },
   { href: "/team", label: "Team" },

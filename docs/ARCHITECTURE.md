@@ -79,6 +79,8 @@ First customer: Flashblock (iOS, App Store install goal). The design stays multi
 ### 7. Metrics sync (cron, every 6 h)
 - Collects IG media insights, TikTok video stats, and ad insights for all ads the system created.
 - Everything is stored as time series per post. The planner and the ads advisor both read from them.
+- **Built so far (Instagram):** the `sync_post_stats` job (pg_cron every 6 h at :07, plus "Refresh now") reads views, reach, likes, comments, shares and saves of posts published in the last 90 days into `post_stats`, one row per post per sync; `post_stats_latest` holds the newest reading. Views and the other insights need `instagram_manage_insights` in the Meta login configuration. The Stats page lists posts with their brief, playbook or pain point, sortable by any number.
+  - Code: `worker/src/stats.ts`, `getMediaStats` in `worker/src/ig/graph.ts`, `web/src/app/(dash)/stats/`.
 
 ### 8. Ads advisor (on demand, per post)
 **Inputs:**

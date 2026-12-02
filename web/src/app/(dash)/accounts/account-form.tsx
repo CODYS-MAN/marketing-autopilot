@@ -2,7 +2,7 @@
 import type { Account } from "@ma/core";
 import { useActionState } from "react";
 import { SubmitButton } from "@/components/submit-button";
-import { type FormState, saveAccount } from "./actions";
+import { disconnectAccount, type FormState, saveAccount } from "./actions";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -39,6 +39,29 @@ export function AccountSettingsForm({ account }: { account: Account }) {
         {state.ok && <span className="text-sm text-emerald-700">Saved.</span>}
         {state.error && <span className="text-sm text-red-600">{state.error}</span>}
       </div>
+    </form>
+  );
+}
+
+/** Asks first: the account stops posting, and its scheduled posts go back to review. */
+export function DisconnectButton({ id, handle }: { id: string; handle: string }) {
+  const [state, action] = useActionState<FormState, FormData>(disconnectAccount, {});
+  return (
+    <form action={action}>
+      <input type="hidden" name="id" value={id} />
+      <SubmitButton
+        className="btn-danger"
+        pendingText="Disconnecting…"
+        onClick={(e) => {
+          const ok = confirm(
+            `Disconnect @${handle}?\n\nNothing will be posted to it until you reconnect. Its scheduled posts go back to the review queue. Its posts and settings are kept.`,
+          );
+          if (!ok) e.preventDefault();
+        }}
+      >
+        Disconnect
+      </SubmitButton>
+      {state.error && <p className="mt-1 text-xs text-red-600">{state.error}</p>}
     </form>
   );
 }

@@ -11,6 +11,7 @@ import { log } from "./log";
 import { handleBuildTemplate, handleGeneratePlaybookPosts, handleRunPlaybooks, markPlaybookJobFailed, type PlaybookDeps } from "./playbooks/handlers";
 import { handlePublishVariant } from "./publishing";
 import { ChromeSlideRenderer } from "./render/renderer";
+import { handleSyncPostStats } from "./stats";
 import { handleRefreshIgTokens } from "./tokens";
 
 const env = loadEnv();
@@ -80,6 +81,10 @@ await runLoop(db, {
     refresh_ig_tokens: async () => {
       const r = await handleRefreshIgTokens(db);
       log.info("token expiry check finished", r);
+    },
+    sync_post_stats: async () => {
+      const r = await handleSyncPostStats(db, graph);
+      log.info("post stats synced", { ...r });
     },
   },
 });

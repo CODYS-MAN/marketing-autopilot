@@ -43,6 +43,35 @@ export interface IgGraph {
   listRecentMedia(userId: string, token: string, limit: number): Promise<{ id: string; caption?: string; permalink?: string; timestamp?: string }[]>;
 }
 
+/** A post's numbers. null = Instagram didn't return it. */
+export interface MediaStats {
+  views: number | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saves: number | null;
+  total_interactions: number | null;
+  /** Why the insights (views, reach, shares, saves) are missing, e.g. a missing permission. */
+  insightsError?: string;
+}
+
+/** Reading post stats (the Stats page). */
+export interface IgStats {
+  getMediaStats(mediaId: string, token: string): Promise<MediaStats>;
+}
+
+/** Insights metric → MediaStats field. Feed posts, carousels and reels all support these. */
+const INSIGHT_METRICS = {
+  views: "views",
+  reach: "reach",
+  likes: "likes",
+  comments: "comments",
+  shares: "shares",
+  saved: "saves",
+  total_interactions: "total_interactions",
+} as const satisfies Record<string, keyof Omit<MediaStats, "insightsError">>;
+
 export class GraphApiError extends Error {
   constructor(
     message: string,
@@ -59,7 +88,7 @@ export class GraphApiError extends Error {
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export class HttpIgGraph implements IgGraph {
+export class HttpIgGraph implements IgGraph, IgStats {
   private readonly base: string;
   constructor(
     version: string,
@@ -168,6 +197,45 @@ export class HttpIgGraph implements IgGraph {
 
   async getMedia(mediaId: string, token: string) {
     return this.request<{ id: string; permalink?: string }>("GET", `/${mediaId}`, token, { fields: "id,permalink" });
+  }
+
+  /**
+   * Likes and comments come with basic access; views, reach, shares and saves are insights and need
+   * the instagram_manage_insights permission. Without it the post still gets its likes and comments.
+   */
+  async getMediaStats(mediaId: string, token: string): Promise<MediaStats> {
+    const basic = await this.request<{ like_count?: number; comments_count?: number }>("GET", `/${mediaId}`, token, {
+      fields: "like_count,comments_count",
+    });
+    const stats: MediaStats = {
+      views: null,
+      reach: null,
+      likes: basic.like_count ?? null,
+      comments: basic.comments_count ?? null,
+      shares: null,
+      saves: null,
+      total_interactions: null,
+    };
+    try {
+      const r = await this.request<{ data?: { name: string; values?: { value?: number }[]; total_value?: { value?: number } }[] }>(
+        "GET",
+        `/${mediaId}/insights`,
+        token,
+        { metric: Object.keys(INSIGHT_METRICS).join(",") },
+      );
+      for (const d of r.data ?? []) {
+        const field = INSIGHT_METRICS[d.name as keyof typeof INSIGHT_METRICS];
+        const value = d.total_value?.value ?? d.values?.[0]?.value;
+        if (field && typeof value === "number") stats[field] = value;
+      }
+    } catch (e) {
+      // Network trouble or rate limits: let the caller retry. Anything else (no permission, a
+      // metric this post doesn't have): keep the likes and comments.
+      const kind = classifyGraphError(e).kind;
+      if (kind === "transient" || kind === "rate_limit" || kind === "auth") throw e;
+      stats.insightsError = (e as Error).message;
+    }
+    return stats;
   }
 
   async listRecentMedia(userId: string, token: string, limit: number) {

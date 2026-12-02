@@ -59,6 +59,19 @@ export interface MediaItem {
   kind: "image" | "video";
 }
 
+/** One reading of a published post's Instagram stats (null = Instagram didn't return it). */
+export interface PostStats {
+  variant_id: string;
+  fetched_at: string;
+  views: number | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saves: number | null;
+  total_interactions: number | null;
+}
+
 export interface Brief {
   id: string;
   owner_id: string;
@@ -119,7 +132,8 @@ export type JobType =
   | "refresh_ig_tokens"
   | "build_template"
   | "generate_playbook_posts"
-  | "run_playbooks";
+  | "run_playbooks"
+  | "sync_post_stats";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -134,6 +148,8 @@ export interface JobPayloads {
    */
   generate_playbook_posts: { playbook_id: string; run_key: string; pain_point_id?: string };
   run_playbooks: Record<string, never>;
+  /** Reads views, likes, … of recently published posts from Instagram into post_stats. */
+  sync_post_stats: Record<string, never>;
 }
 
 export interface Job<T extends JobType = JobType> {

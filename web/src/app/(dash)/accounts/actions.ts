@@ -3,6 +3,7 @@ import { isValidTimeZone, PostingSlotsSchema } from "@ma/core";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/server";
 
 export type FormState = { ok?: boolean; error?: string };
 
@@ -39,10 +40,21 @@ export async function saveAccount(_prev: FormState, form: FormData): Promise<For
   return { ok: true };
 }
 
-export async function disconnectAccount(form: FormData) {
+/**
+ * Disconnect: forget the account's token and stop posting, but keep the account and its posts.
+ * Scheduled posts go back to review. Connecting the same Instagram account again picks it up.
+ */
+export async function disconnectAccount(_prev: FormState, form: FormData): Promise<FormState> {
   const { supabase } = await requireUser();
   const id = z.string().uuid().parse(form.get("id"));
-  await supabase.from("accounts").delete().eq("id", id);
-  await supabase.from("audit_log").insert({ action: "account_disconnected", entity: "account", entity_id: id });
+  // RLS: only members of the account's workspace see it.
+  const { data: account } = await supabase.from("accounts").select("id, handle").eq("id", id).maybeSingle();
+  if (!account) return { error: "Account not found" };
+  const { error } = await createAdminClient().rpc("disconnect_account", { p_account_id: id });
+  if (error) return { error: error.message };
+  await supabase
+    .from("audit_log")
+    .insert({ action: "account_disconnected", entity: "account", entity_id: id, data: { handle: account.handle } });
   refresh();
+  return { ok: true };
 }

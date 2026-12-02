@@ -178,9 +178,54 @@ select pg_temp.expect_error($$insert into playbooks (brand_id, name, topic_sourc
 delete from audiences;
 select pg_temp.check((select count(*) from pain_points) = 0, 'deleting an audience deletes its pain points');
 
+-- Disconnecting keeps the account and its posts; members cannot delete accounts.
+select pg_temp.as_service();
+insert into briefs (owner_id, brand_id, media_kind, target_account_ids, media)
+  select '00000000-0000-0000-0000-00000000000a', b.v, 'image', array[a.v], '[{"path":"a/b/2.jpg","mime":"image/jpeg","kind":"image"}]'
+  from ids b, ids a where b.k = 'brand' and a.k = 'account';
+insert into ids select 'brief2', id from briefs where media->0->>'path' = 'a/b/2.jpg';
+insert into variants (owner_id, brief_id, account_id, locale, platform, kind, caption, status, scheduled_at)
+  select '00000000-0000-0000-0000-00000000000a', b.v, a.v, 'es-ES', 'instagram', 'image', 'Mañana', 'pending_review', now() + interval '1 day'
+  from ids b, ids a where b.k = 'brief2' and a.k = 'account';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+update variants set status = 'approved' where brief_id = (select v from ids where k = 'brief2');
+update variants set status = 'scheduled' where brief_id = (select v from ids where k = 'brief2');
+delete from accounts;
+select pg_temp.check((select count(*) from accounts) = 1, 'members cannot delete accounts');
+select pg_temp.expect_error($$select disconnect_account((select v from ids where k = 'account'))$$, 'members cannot call disconnect_account');
+select pg_temp.as_service();
+select disconnect_account((select v from ids where k = 'account'));
+select pg_temp.check((select status = 'disconnected' and token_secret_id is null from accounts where id = (select v from ids where k = 'account')),
+  'disconnect marks the account and forgets its token');
+select pg_temp.check((select count(*) from vault.secrets where name = 'account_token_' || (select v from ids where k = 'account')) = 0,
+  'disconnect deletes the vault secret');
+select pg_temp.check((select count(*) from variants where account_id = (select v from ids where k = 'account')) = 2
+  and (select status from variants where brief_id = (select v from ids where k = 'brief') ) = 'published',
+  'disconnect keeps the account''s posts');
+select pg_temp.check((select status from variants where brief_id = (select v from ids where k = 'brief2')) = 'pending_review'
+  and not exists (select 1 from jobs where dedupe_key = 'publish:' || (select id from variants where brief_id = (select v from ids where k = 'brief2')) and status = 'queued'),
+  'disconnect sends scheduled posts back to review and cancels their publish job');
+select store_account_token((select v from ids where k = 'account'), 'IGQ-again', null);
+select pg_temp.check((select status from accounts where id = (select v from ids where k = 'account')) = 'connected', 'connecting again reuses the account');
+
+-- Post stats: the worker writes them, members of the workspace read them.
+select pg_temp.as_service();
+insert into post_stats (brand_id, variant_id, views, likes, fetched_at)
+  select b.v, v.v, 10, 1, now() - interval '6 hours' from ids b, ids v where b.k = 'brand' and v.k = 'variant';
+insert into post_stats (brand_id, variant_id, views, likes)
+  select b.v, v.v, 25, 3 from ids b, ids v where b.k = 'brand' and v.k = 'variant';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check((select count(*) from post_stats) = 2 and (select views from post_stats_latest) = 25, 'member sees the stats and the latest reading');
+select pg_temp.expect_error($$insert into post_stats (brand_id, variant_id, views) select b.v, v.v, 1 from ids b, ids v where b.k = 'brand' and v.k = 'variant'$$,
+  'members cannot write stats');
+insert into jobs (owner_id, type, payload, dedupe_key) values ('00000000-0000-0000-0000-00000000000a', 'sync_post_stats', '{}', 'sync_post_stats');
+select pg_temp.check((select count(*) from jobs where type = 'sync_post_stats') = 1, 'members can ask for a stats refresh');
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from post_stats) + (select count(*) from post_stats_latest) = 0, 'non-members see no stats');
+
 -- Platform plumbing.
 reset role;
-select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs')) = 2, 'pg_cron jobs scheduled');
+select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs', 'sync-post-stats')) = 3, 'pg_cron jobs scheduled');
 select pg_temp.check((select not public and 'image/jpeg' = any (allowed_mime_types) from storage.buckets where id = 'media'), 'private media bucket');
 select pg_temp.check((select bool_and(relrowsecurity) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'), 'RLS enabled on every public table');
 delete from accounts;

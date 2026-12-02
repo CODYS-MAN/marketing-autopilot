@@ -21,7 +21,10 @@ export async function createClient() {
   });
 }
 
-/** Service-role client. Bypasses RLS — only for token storage in OAuth callbacks. Never import into client code. */
+/**
+ * Service-role client. Bypasses RLS — only for account tokens (OAuth callback, disconnecting). Never
+ * import into client code.
+ */
 export function createAdminClient() {
   return createSupabaseClient(serverEnv.supabaseUrl(), serverEnv.supabaseServiceKey(), {
     auth: { persistSession: false, autoRefreshToken: false },
