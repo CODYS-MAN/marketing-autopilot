@@ -122,7 +122,9 @@ ${glossaryBlock(ctx.glossary)}
 function describeMedia(ctx: CopyContext, imageCount: number): string {
   const kind =
     ctx.mediaKind === "video"
-      ? "a Reel (vertical video). You cannot see the video; rely on the creator's notes."
+      ? imageCount
+        ? `a Reel (vertical video). You can't watch it, but ${imageCount} frames from it are attached, in order from start to end; use them with the creator's notes to know what the viewer sees.`
+        : "a Reel (vertical video). You cannot see the video; rely on the creator's notes."
       : ctx.mediaKind === "carousel"
         ? `a carousel post${imageCount ? `; the first ${imageCount} slide(s) are attached` : ""}.`
         : "a single image post (attached).";

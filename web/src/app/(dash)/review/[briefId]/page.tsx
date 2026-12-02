@@ -45,7 +45,7 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
     localeMedia.length > 1 ? localeMedia.map(([locale, media]) => ({ label: locale, media })) : [{ label: null, media: brief.media }];
 
   // Short-lived signed URLs for previews (RLS: only the owner's folder).
-  const paths = [...new Set(rows.flatMap((r) => r.media.map((m) => m.path)))];
+  const paths = [...new Set([...rows.flatMap((r) => r.media.map((m) => m.path)), ...(brief.cover_path ? [brief.cover_path] : [])])];
   const { data: signed } = paths.length
     ? await supabase.storage.from("media").createSignedUrls(paths, 3600)
     : { data: [] as { path: string | null; signedUrl: string }[] };
@@ -115,6 +115,13 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
                   // eslint-disable-next-line @next/next/no-img-element
                   <img key={m.path} src={urlOf(m.path)} alt="" className="h-64 rounded object-cover" />
                 ),
+              )}
+              {brief.cover_path && !row.label && (
+                <figure className="shrink-0 text-center text-xs text-zinc-500">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={urlOf(brief.cover_path)} alt="Cover" className="h-64 rounded object-cover" />
+                  <figcaption className="mt-1">Cover</figcaption>
+                </figure>
               )}
             </div>
           </div>

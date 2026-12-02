@@ -94,6 +94,10 @@ export interface Brief {
   slides: Slide[] | null;
   /** Rendered slides per locale (playbook briefs); variants of that locale post these. */
   locale_media: Record<string, MediaItem[]>;
+  /** Reels: JPEG frames taken from the video at upload, in order. Claude looks at them for the caption. */
+  frames: MediaItem[];
+  /** Reels: the cover image (one of the frames, or an uploaded image). null = Instagram's default. */
+  cover_path: string | null;
   created_at: string;
 }
 

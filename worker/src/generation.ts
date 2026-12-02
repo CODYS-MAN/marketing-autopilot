@@ -33,9 +33,11 @@ async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string
   return data;
 }
 
+/** What Claude looks at: the images of the post, or for a reel the frames taken from its video. */
 async function loadImages(db: Db, brief: Brief): Promise<ImageInput[]> {
   const out: ImageInput[] = [];
-  for (const m of brief.media.filter((x) => x.kind === "image").slice(0, MAX_IMAGES_TO_MODEL)) {
+  const pictures = brief.media_kind === "video" ? (brief.frames ?? []) : brief.media.filter((x) => x.kind === "image");
+  for (const m of pictures.slice(0, MAX_IMAGES_TO_MODEL)) {
     const { data, error } = await db.storage.from("media").download(m.path);
     if (error || !data) {
       log.warn("could not download image for captioning", { path: m.path, error: error?.message });
@@ -192,6 +194,7 @@ export async function handleGenerateCaptions(
       caption: result.output.caption,
       hashtags: result.output.hashtags,
       media,
+      cover_path: brief.cover_path ?? null,
       status: "pending_review",
       scheduled_at: slot?.toISOString() ?? null,
       warnings,

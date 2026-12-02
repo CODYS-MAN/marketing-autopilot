@@ -223,6 +223,11 @@ select pg_temp.check((select count(*) from jobs where type = 'sync_post_stats') 
 select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
 select pg_temp.check((select count(*) from post_stats) + (select count(*) from post_stats_latest) = 0, 'non-members see no stats');
 
+-- Reels keep the frames Claude looks at and their cover.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check((select frames = '[]'::jsonb and cover_path is null from briefs where id = (select v from ids where k = 'brief')), 'briefs start without frames or cover');
+select pg_temp.expect_error($$update briefs set frames = '{}'::jsonb where id = (select v from ids where k = 'brief')$$, 'frames must be a list');
+
 -- Platform plumbing.
 reset role;
 select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs', 'sync-post-stats')) = 3, 'pg_cron jobs scheduled');

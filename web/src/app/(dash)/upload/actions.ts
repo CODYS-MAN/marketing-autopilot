@@ -14,6 +14,9 @@ const CreateBrief = z.object({
   title: z.string().trim().max(200),
   notes: z.string().trim().max(5000),
   media: z.array(Media).min(1).max(10),
+  /** Reels: JPEG frames taken from the video in the browser, and the cover (a frame or an uploaded JPEG). */
+  frames: z.array(Media.extend({ mime: z.literal("image/jpeg"), kind: z.literal("image") })).max(6).default([]),
+  coverPath: z.string().min(1).nullable().default(null),
   accountIds: z.array(z.string().uuid()).min(1, "Pick at least one account"),
 });
 
@@ -28,6 +31,11 @@ export async function createBrief(input: z.input<typeof CreateBrief>): Promise<{
   if (!v.media.every((m) => m.path.startsWith(prefix))) return { error: "Invalid media path" };
   const videos = v.media.filter((m) => m.kind === "video").length;
   const media_kind = v.media.length > 1 ? "carousel" : videos ? "video" : "image";
+  // Frames and a cover only make sense for a reel.
+  const frames = media_kind === "video" ? v.frames : [];
+  const cover_path = media_kind === "video" ? v.coverPath : null;
+  if (!frames.every((m) => m.path.startsWith(prefix)) || (cover_path && !cover_path.startsWith(prefix)) || cover_path?.match(/\.(mp4|mov)$/i))
+    return { error: "Invalid frame or cover path" };
 
   const { data: accounts } = await supabase.from("accounts").select("id").in("id", v.accountIds);
   if ((accounts ?? []).length !== v.accountIds.length) return { error: "Unknown account selected" };
@@ -41,6 +49,8 @@ export async function createBrief(input: z.input<typeof CreateBrief>): Promise<{
     notes: v.notes,
     media: v.media,
     media_kind,
+    frames,
+    cover_path,
     target_account_ids: v.accountIds,
     status: "generating",
   });

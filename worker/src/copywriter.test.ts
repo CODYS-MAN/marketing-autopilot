@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSystemPrompt, buildTranscreateMessage, Copywriter, type StructuredCall, writeValidated } from "./copywriter";
+import { buildMasterMessage, buildSystemPrompt, buildTranscreateMessage, Copywriter, type StructuredCall, writeValidated } from "./copywriter";
 
 const brand = {
   name: "Flashblock",
@@ -91,5 +91,15 @@ describe("prompts", () => {
     });
     expect(String(m.content)).toContain("pt-BR");
     expect(String(m.content)).toContain("less formal");
+  });
+  it("a reel's frames go to Claude, with a prompt that says they are frames", () => {
+    const frame = { mediaType: "image/jpeg" as const, base64: "AAAA" };
+    const base = { brand, glossary: [], mediaKind: "video" as const, briefTitle: "", briefNotes: "Timer app demo" };
+    const withFrames = buildMasterMessage({ ...base, images: [frame, frame, frame] });
+    const blocks = withFrames.content as { type: string; text?: string }[];
+    expect(blocks.filter((b) => b.type === "image")).toHaveLength(3);
+    expect(blocks.at(-1)!.text).toContain("3 frames from it are attached, in order");
+    const noFrames = buildMasterMessage({ ...base, images: [] });
+    expect((noFrames.content as { text?: string }[]).at(-1)!.text).toContain("You cannot see the video");
   });
 });
