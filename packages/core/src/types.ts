@@ -70,6 +70,41 @@ export interface PostStats {
   shares: number | null;
   saves: number | null;
   total_interactions: number | null;
+  /** Reels only: average watch time in ms, and the skip rate in percent. */
+  avg_watch_ms: number | null;
+  skip_rate: number | null;
+}
+
+/** A count of something, e.g. followers in a country ("PL") or a city. */
+export interface StatShare {
+  key: string;
+  value: number;
+}
+
+/** [] = Instagram has too little data to show it; null = it didn't answer. */
+export interface Demographics {
+  country: StatShare[] | null;
+  city: StatShare[] | null;
+}
+
+/** Views of an account over the last `days` days, by who watched (FOLLOWER, NON_FOLLOWER) and format (REEL, …). */
+export interface AccountViews {
+  days: number;
+  total: number;
+  rows: { follow: string; format: string; value: number }[];
+}
+
+/** One reading of an Instagram account's audience (all its content, also posts made outside the tool). */
+export interface AccountInsights {
+  followers: number | null;
+  views: AccountViews[];
+  /** reached = people who saw the content, the closest Instagram has to viewers (accounts only, not posts). */
+  audience: { reached: Demographics; engaged: Demographics; followers: Demographics };
+}
+
+export interface AccountStats extends AccountInsights {
+  account_id: string;
+  fetched_at: string;
 }
 
 export interface Brief {

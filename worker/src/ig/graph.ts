@@ -3,6 +3,7 @@
  * Business Integration System User token is used on graph.facebook.com with the
  * Instagram account ID. Only what the P1 publisher needs.
  */
+import type { AccountInsights, AccountViews, Demographics, StatShare, VariantKind } from "@ma/core";
 import { log } from "../log";
 
 /** Ordinary Graph calls. */
@@ -52,14 +53,34 @@ export interface MediaStats {
   shares: number | null;
   saves: number | null;
   total_interactions: number | null;
+  /** Reels only: average watch time in ms, and the skip rate in percent. */
+  avg_watch_ms: number | null;
+  skip_rate: number | null;
   /** Why the insights (views, reach, shares, saves) are missing, e.g. a missing permission. */
   insightsError?: string;
 }
 
 /** Reading post stats (the Stats page). */
 export interface IgStats {
-  getMediaStats(mediaId: string, token: string): Promise<MediaStats>;
+  getMediaStats(mediaId: string, token: string, kind?: VariantKind): Promise<MediaStats>;
 }
+
+/** Reading an account's audience (the Stats page). */
+export interface IgAccountInsights {
+  getAccountInsights(userId: string, token: string, now?: Date): Promise<AccountInsights>;
+}
+
+/** Days of account views to read. Instagram allows at most 30 per request. */
+const VIEW_WINDOWS = [7, 30];
+
+type BreakdownResult = {
+  data?: {
+    total_value?: {
+      value?: number;
+      breakdowns?: { dimension_keys?: string[]; results?: { dimension_values: string[]; value: number }[] }[];
+    };
+  }[];
+};
 
 /** Insights metric → MediaStats field. Feed posts, carousels and reels all support these. */
 const INSIGHT_METRICS = {
@@ -70,6 +91,12 @@ const INSIGHT_METRICS = {
   shares: "shares",
   saved: "saves",
   total_interactions: "total_interactions",
+} as const satisfies Record<string, keyof Omit<MediaStats, "insightsError">>;
+
+/** Only for reels: Instagram refuses the whole request when one of these is asked of another post. */
+const REEL_METRICS = {
+  ig_reels_avg_watch_time: "avg_watch_ms",
+  reels_skip_rate: "skip_rate",
 } as const satisfies Record<string, keyof Omit<MediaStats, "insightsError">>;
 
 export class GraphApiError extends Error {
@@ -88,7 +115,7 @@ export class GraphApiError extends Error {
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export class HttpIgGraph implements IgGraph, IgStats {
+export class HttpIgGraph implements IgGraph, IgStats, IgAccountInsights {
   private readonly base: string;
   constructor(
     version: string,
@@ -203,7 +230,7 @@ export class HttpIgGraph implements IgGraph, IgStats {
    * Likes and comments come with basic access; views, reach, shares and saves are insights and need
    * the instagram_manage_insights permission. Without it the post still gets its likes and comments.
    */
-  async getMediaStats(mediaId: string, token: string): Promise<MediaStats> {
+  async getMediaStats(mediaId: string, token: string, kind?: VariantKind): Promise<MediaStats> {
     const basic = await this.request<{ like_count?: number; comments_count?: number }>("GET", `/${mediaId}`, token, {
       fields: "like_count,comments_count",
     });
@@ -215,27 +242,111 @@ export class HttpIgGraph implements IgGraph, IgStats {
       shares: null,
       saves: null,
       total_interactions: null,
+      avg_watch_ms: null,
+      skip_rate: null,
     };
-    try {
-      const r = await this.request<{ data?: { name: string; values?: { value?: number }[]; total_value?: { value?: number } }[] }>(
-        "GET",
-        `/${mediaId}/insights`,
-        token,
-        { metric: Object.keys(INSIGHT_METRICS).join(",") },
-      );
-      for (const d of r.data ?? []) {
-        const field = INSIGHT_METRICS[d.name as keyof typeof INSIGHT_METRICS];
-        const value = d.total_value?.value ?? d.values?.[0]?.value;
-        if (field && typeof value === "number") stats[field] = value;
+    const read = async (metrics: Record<string, keyof Omit<MediaStats, "insightsError">>): Promise<string | null> => {
+      try {
+        const r = await this.request<{ data?: { name: string; values?: { value?: number }[]; total_value?: { value?: number } }[] }>(
+          "GET",
+          `/${mediaId}/insights`,
+          token,
+          { metric: Object.keys(metrics).join(",") },
+        );
+        for (const d of r.data ?? []) {
+          const field = metrics[d.name];
+          const value = d.total_value?.value ?? d.values?.[0]?.value;
+          if (field && typeof value === "number") stats[field] = value;
+        }
+        return null;
+      } catch (e) {
+        // Network trouble or rate limits: let the caller retry. Anything else (no permission, a
+        // metric this post doesn't have): keep what we have.
+        const failure = classifyGraphError(e).kind;
+        if (failure === "transient" || failure === "rate_limit" || failure === "auth") throw e;
+        return (e as Error).message;
       }
-    } catch (e) {
-      // Network trouble or rate limits: let the caller retry. Anything else (no permission, a
-      // metric this post doesn't have): keep the likes and comments.
-      const kind = classifyGraphError(e).kind;
-      if (kind === "transient" || kind === "rate_limit" || kind === "auth") throw e;
-      stats.insightsError = (e as Error).message;
+    };
+    const error = await read(INSIGHT_METRICS);
+    if (error) stats.insightsError = error;
+    else if (kind === "reel") {
+      const reelError = await read(REEL_METRICS);
+      if (reelError) log.warn("reel insights unavailable", { media: mediaId, error: reelError });
+      if (stats.avg_watch_ms !== null) stats.avg_watch_ms = Math.round(stats.avg_watch_ms);
     }
     return stats;
+  }
+
+  /**
+   * The account's followers, its views by follower/non-follower and format, and where the people it
+   * reached, engaged people and followers are. A part Instagram refuses is left out (null or no window); network
+   * trouble, rate limits and token problems throw.
+   */
+  async getAccountInsights(userId: string, token: string, now: Date = new Date()): Promise<AccountInsights> {
+    const optional = async <T>(what: string, call: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await call();
+      } catch (e) {
+        const kind = classifyGraphError(e).kind;
+        if (kind === "transient" || kind === "rate_limit" || kind === "auth") throw e;
+        log.warn("account insights unavailable", { what, error: (e as Error).message });
+        return null;
+      }
+    };
+    const insights = (params: Record<string, string>) =>
+      this.request<BreakdownResult>("GET", `/${userId}/insights`, token, { metric_type: "total_value", ...params });
+
+    const profile = await this.request<{ followers_count?: number }>("GET", `/${userId}`, token, { fields: "followers_count" });
+
+    const until = Math.floor(now.getTime() / 1000);
+    const views: AccountViews[] = [];
+    for (const days of VIEW_WINDOWS) {
+      const r = await optional(`views ${days} days`, () =>
+        insights({
+          metric: "views",
+          period: "day",
+          breakdown: "follow_type,media_product_type",
+          since: String(until - days * 86_400),
+          until: String(until),
+        }),
+      );
+      if (!r) continue;
+      const total = r.data?.[0]?.total_value;
+      const b = total?.breakdowns?.[0];
+      const follow = b?.dimension_keys?.indexOf("follow_type") ?? -1;
+      const format = b?.dimension_keys?.indexOf("media_product_type") ?? -1;
+      views.push({
+        days,
+        total: total?.value ?? 0,
+        rows: (b?.results ?? []).map((x) => ({
+          follow: x.dimension_values[follow] ?? "UNKNOWN",
+          format: x.dimension_values[format] ?? "UNKNOWN",
+          value: x.value,
+        })),
+      });
+    }
+
+    const demographics = async (metric: string): Promise<Demographics> => {
+      const by = (breakdown: "country" | "city") =>
+        optional<StatShare[]>(`${metric} ${breakdown}`, async () => {
+          const r = await insights({ metric, period: "lifetime", timeframe: "this_month", breakdown });
+          return (r.data?.[0]?.total_value?.breakdowns?.[0]?.results ?? [])
+            .map((x) => ({ key: x.dimension_values[0] ?? "", value: x.value }))
+            .filter((x) => x.key)
+            .sort((a, b) => b.value - a.value);
+        });
+      return { country: await by("country"), city: await by("city") };
+    };
+    return {
+      followers: profile.followers_count ?? null,
+      views,
+      audience: {
+        // Not in Meta's current documentation, but the API accepts it (checked 2026-12-02 on v27.0).
+        reached: await demographics("reached_audience_demographics"),
+        engaged: await demographics("engaged_audience_demographics"),
+        followers: await demographics("follower_demographics"),
+      },
+    };
   }
 
   async listRecentMedia(userId: string, token: string, limit: number) {

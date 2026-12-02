@@ -1,9 +1,10 @@
-import { formatInAccountTz, type MediaItem, type PostStats } from "@ma/core";
+import { type AccountStats, formatInAccountTz, type MediaItem, type PostStats } from "@ma/core";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { LinkPending } from "@/components/link-pending";
 import { Working } from "@/components/spinner";
 import { requireBrand } from "@/lib/auth";
+import { AudienceCard } from "./audience";
 import { RefreshStatsButton } from "./refresh-button";
 
 const METRICS = [
@@ -13,7 +14,9 @@ const METRICS = [
   { key: "comments", label: "Comments" },
   { key: "shares", label: "Shares" },
   { key: "saves", label: "Saves" },
-] as const;
+  { key: "avg_watch_ms", label: "Avg watch", hint: "Reels only: average time spent playing the reel" },
+  { key: "skip_rate", label: "Skip rate", hint: "Reels only: share of plays skipped in the first 3 seconds (lower is better; an estimate by Instagram)" },
+] as const satisfies readonly { key: keyof PostStats; label: string; hint?: string }[];
 type Metric = (typeof METRICS)[number]["key"];
 type SortKey = Metric | "published";
 const SORT_KEYS: SortKey[] = [...METRICS.map((m) => m.key), "published"];
@@ -66,6 +69,13 @@ function ago(iso: string): string {
 }
 
 const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("en-US"));
+/** A number the way its column shows it: 6709 ms → "6.7 s", a skip rate → "58%". */
+function fmtMetric(key: Metric, n: number | null | undefined): string {
+  if (n == null) return "—";
+  if (key === "avg_watch_ms") return `${(n / 1000).toFixed(1)} s`;
+  if (key === "skip_rate") return `${Math.round(n)}%`;
+  return fmt(n);
+}
 const sum = (xs: (number | null | undefined)[]) => xs.reduce<number>((a, x) => a + (x ?? 0), 0);
 
 export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
@@ -82,6 +92,8 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
   // Latest reading per post (the view only returns the reader's workspace).
   const { data: latest } = await supabase.from("post_stats_latest").select("*").returns<PostStats[]>();
   const statsOf = new Map((latest ?? []).map((s) => [s.variant_id, s]));
+  const { data: audience } = await supabase.from("account_stats_latest").select("*").returns<AccountStats[]>();
+  const audienceOf = new Map((audience ?? []).map((a) => [a.account_id, a]));
   const { count: syncing } = await supabase
     .from("jobs")
     .select("id", { count: "exact", head: true })
@@ -201,11 +213,11 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
                   </Link>
                 </th>
                 {METRICS.map((m) => (
-                  <th key={m.key} className="px-2 py-2 text-right font-medium">
+                  <th key={m.key} className="whitespace-nowrap px-2 py-2 text-right font-medium">
                     <Link
                       href={href({ sort: m.key, dir: sort === m.key && dir === "desc" ? "asc" : "desc" })}
                       className={`inline-flex items-center gap-1 hover:text-zinc-900 ${sort === m.key ? "text-zinc-900" : ""}`}
-                      title={`Sort by ${m.label.toLowerCase()}`}
+                      title={"hint" in m ? m.hint : `Sort by ${m.label.toLowerCase()}`}
                     >
                       <LinkPending />
                       {m.label}
@@ -249,8 +261,8 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
                       {formatInAccountTz(new Date(p.published_at), a?.timezone ?? "UTC")}
                     </td>
                     {METRICS.map((m) => (
-                      <td key={m.key} className={`px-2 py-2 text-right tabular-nums ${sort === m.key ? "font-semibold" : ""}`}>
-                        {fmt(s?.[m.key])}
+                      <td key={m.key} className={`whitespace-nowrap px-2 py-2 text-right tabular-nums ${sort === m.key ? "font-semibold" : ""}`}>
+                        {fmtMetric(m.key, s?.[m.key])}
                       </td>
                     ))}
                     <td className="px-4 py-2 text-right">
@@ -266,6 +278,23 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {(accounts?.length ?? 0) > 0 && (
+        <section className="space-y-3 pt-4">
+          <div>
+            <h2 className="font-semibold">Audience</h2>
+            <p className="text-sm text-zinc-500">
+              Per account, including posts made outside the tool. Instagram gives other apps no locations for a single post; its own app
+              may show them under View insights.
+            </p>
+          </div>
+          {accounts!
+            .filter((a) => account === "all" || a.id === account)
+            .map((a) => (
+              <AudienceCard key={a.id} handle={a.handle} stats={audienceOf.get(a.id)} period={period} />
+            ))}
+        </section>
       )}
     </div>
   );

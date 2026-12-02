@@ -79,8 +79,9 @@ First customer: Flashblock (iOS, App Store install goal). The design stays multi
 ### 7. Metrics sync (cron, every 6 h)
 - Collects IG media insights, TikTok video stats, and ad insights for all ads the system created.
 - Everything is stored as time series per post. The planner and the ads advisor both read from them.
-- **Built so far (Instagram):** the `sync_post_stats` job (pg_cron every 6 h at :07, plus "Refresh now") reads views, reach, likes, comments, shares and saves of posts published in the last 90 days into `post_stats`, one row per post per sync; `post_stats_latest` holds the newest reading. Views and the other insights need `instagram_manage_insights` in the Meta login configuration. The Stats page lists posts with their brief, playbook or pain point, sortable by any number.
-  - Code: `worker/src/stats.ts`, `getMediaStats` in `worker/src/ig/graph.ts`, `web/src/app/(dash)/stats/`.
+- **Built so far (Instagram):** the `sync_post_stats` job (pg_cron every 6 h at :07, plus "Refresh now") reads views, reach, likes, comments, shares and saves (for reels also average watch time and skip rate) of posts published in the last 90 days into `post_stats`, one row per post per sync; `post_stats_latest` holds the newest reading. Views and the other insights need `instagram_manage_insights` in the Meta login configuration. The Stats page lists posts with their brief, playbook or pain point, sortable by any number.
+  - **Audience, per account (`account_stats`):** the same job reads followers, the account's views of the last 7 and 30 days (30 is Instagram's limit) by follower/non-follower and format, and countries and cities of the people reached (`reached_audience_demographics`, undocumented but accepted), engaged people and followers. The API has no locations for a single post (Instagram's own app does) and none for views, and returns demographics only with enough data (100 followers / 100 engagements).
+  - Code: `worker/src/stats.ts`, `getMediaStats` and `getAccountInsights` in `worker/src/ig/graph.ts`, `web/src/app/(dash)/stats/`.
 
 ### 8. Ads advisor (on demand, per post)
 **Inputs:**

@@ -11,7 +11,7 @@ import { log } from "./log";
 import { handleBuildTemplate, handleGeneratePlaybookPosts, handleRunPlaybooks, markPlaybookJobFailed, type PlaybookDeps } from "./playbooks/handlers";
 import { handlePublishVariant } from "./publishing";
 import { ChromeSlideRenderer } from "./render/renderer";
-import { handleSyncPostStats } from "./stats";
+import { handleSyncAccountStats, handleSyncPostStats } from "./stats";
 import { handleRefreshIgTokens } from "./tokens";
 
 const env = loadEnv();
@@ -85,6 +85,8 @@ await runLoop(db, {
     sync_post_stats: async () => {
       const r = await handleSyncPostStats(db, graph);
       log.info("post stats synced", { ...r });
+      const a = await handleSyncAccountStats(db, graph);
+      log.info("account stats synced", { ...a });
     },
   },
 });

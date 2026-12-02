@@ -1,11 +1,12 @@
+import type { VariantKind } from "@ma/core";
 import type { Db } from "./db";
-import { classifyGraphError, type IgStats, type MediaStats } from "./ig/graph";
+import { classifyGraphError, type IgAccountInsights, type IgStats, type MediaStats } from "./ig/graph";
 import { log } from "./log";
 
 /** Posts older than this keep their last reading: their numbers have mostly stopped moving. */
 export const STATS_WINDOW_DAYS = 90;
 
-type PublishedPost = { id: string; account_id: string; remote_id: string; briefs: { brand_id: string } };
+type PublishedPost = { id: string; account_id: string; remote_id: string; kind: VariantKind; briefs: { brand_id: string } };
 type StatsRow = MediaStats & { brand_id: string; variant_id: string; fetched_at: string };
 
 export interface SyncResult {
@@ -28,7 +29,7 @@ export async function handleSyncPostStats(db: Db, graph: IgStats, now: Date = ne
   const since = new Date(now.getTime() - STATS_WINDOW_DAYS * 86_400_000).toISOString();
   const { data: posts, error } = await db
     .from("variants")
-    .select("id, account_id, remote_id, briefs!inner(brand_id)")
+    .select("id, account_id, remote_id, kind, briefs!inner(brand_id)")
     .eq("status", "published")
     .eq("platform", "instagram")
     .not("remote_id", "is", null)
@@ -59,7 +60,7 @@ export async function handleSyncPostStats(db: Db, graph: IgStats, now: Date = ne
     const rows: StatsRow[] = [];
     for (const p of list) {
       try {
-        const stats = await graph.getMediaStats(p.remote_id, token as string);
+        const stats = await graph.getMediaStats(p.remote_id, token as string, p.kind);
         if (stats.insightsError) result.insightsError ??= stats.insightsError;
         else withInsights++;
         rows.push({ ...stats, brand_id: p.briefs.brand_id, variant_id: p.id, fetched_at: now.toISOString() });
@@ -86,4 +87,42 @@ async function save(db: Db, rows: StatsRow[], result: SyncResult) {
   if (error) throw new Error(`save post stats: ${error.message}`);
   result.saved += rows.length;
   rows.length = 0;
+}
+
+export interface AccountSyncResult {
+  accounts: number;
+  saved: number;
+  failed: number;
+}
+
+/**
+ * Second half of sync_post_stats: a new audience reading for every connected Instagram account.
+ * An account that fails is logged and keeps its previous reading until the next sync, so it never
+ * makes the job repeat the post stats it has already saved.
+ */
+export async function handleSyncAccountStats(db: Db, graph: IgAccountInsights, now: Date = new Date()): Promise<AccountSyncResult> {
+  const { data: accounts, error } = await db
+    .from("accounts")
+    .select("id, brand_id, handle, remote_user_id")
+    .eq("platform", "instagram")
+    .eq("status", "connected");
+  if (error) throw new Error(`load accounts: ${error.message}`);
+  const result: AccountSyncResult = { accounts: accounts?.length ?? 0, saved: 0, failed: 0 };
+  for (const a of accounts ?? []) {
+    try {
+      const { data: token, error: tokErr } = await db.rpc("get_account_token", { p_account_id: a.id });
+      if (tokErr) throw new Error(`read token: ${tokErr.message}`);
+      if (!token) throw new Error("no token stored");
+      const insights = await graph.getAccountInsights(a.remote_user_id as string, token as string, now);
+      const { error: insErr } = await db
+        .from("account_stats")
+        .insert({ brand_id: a.brand_id, account_id: a.id, fetched_at: now.toISOString(), ...insights });
+      if (insErr) throw new Error(`save account stats: ${insErr.message}`);
+      result.saved++;
+    } catch (e) {
+      result.failed++;
+      log.warn("account stats unavailable", { account: a.handle, error: (e as Error).message });
+    }
+  }
+  return result;
 }
