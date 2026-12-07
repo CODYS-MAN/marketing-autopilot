@@ -1,1 +1,1 @@
-id,platform,handle,profile_url,country,followers,avg_views,bio,contact_email,bio_link,sample_video_url,source,notes
+platform,handle,profile_url,country,followers,avg_views,bio,contact_email,contact_source,bio_link,sample_video_url,fit_score,fit_reason,notes

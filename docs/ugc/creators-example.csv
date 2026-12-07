@@ -1,4 +1,4 @@
-id,platform,handle,profile_url,country,followers,avg_views,bio,contact_email,bio_link,sample_video_url,source,notes
-1,tiktok,example_nursing_notes,https://www.tiktok.com/@example_nursing_notes,US,18400,9200,"RN student 🩺 study with me | collabs: hello@example.com",hello@example.com,,https://www.tiktok.com/@example_nursing_notes/video/1,manual,Fictional example row
-2,instagram,example_medschool_daily,https://www.instagram.com/example_medschool_daily/,UK,52000,,"Med student in London. Notes, routines, exam prep.",,https://example.com/links,,manual,Fictional example row; no email in bio
-3,tiktok,example_memes_4u,https://www.tiktok.com/@example_memes_4u,US,410000,150000,"daily memes",,,https://www.tiktok.com/@example_memes_4u/video/2,manual,Fictional example row; outside the follower range
+platform,handle,profile_url,country,followers,avg_views,bio,contact_email,contact_source,bio_link,sample_video_url,fit_score,fit_reason,notes
+tiktok,example_nursing_notes,https://www.tiktok.com/@example_nursing_notes,US,18400,9200,"RN student 🩺 study with me | collabs: hello@example.com",hello@example.com,bio,,https://www.tiktok.com/@example_nursing_notes/video/1,5,"Films her nursing-school study sessions to camera; audience is students.",Fictional example row
+instagram,example_medschool_daily,https://www.instagram.com/example_medschool_daily/,UK,52000,,"Med student in London. Notes, routines, exam prep.",,,https://example.com/links,,4,"Daily study routines from a UK med student.",Fictional example row; no email found
+tiktok,example_memes_4u,https://www.tiktok.com/@example_memes_4u,US,410000,150000,"daily memes",,,,https://www.tiktok.com/@example_memes_4u/video/2,1,"Meme account, far above the follower range.",Fictional example row

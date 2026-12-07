@@ -13,6 +13,8 @@ import { handlePublishVariant } from "./publishing";
 import { ChromeSlideRenderer } from "./render/renderer";
 import { handleSyncAccountStats, handleSyncPostStats } from "./stats";
 import { handleRefreshIgTokens } from "./tokens";
+import { handleUgcDraftOffers, handleUgcMailSync, type UgcDeps } from "./ugc/handlers";
+import { realMailClient } from "./ugc/mail";
 
 const env = loadEnv();
 const db = createDb(env);
@@ -33,6 +35,7 @@ const playbookDeps: PlaybookDeps = {
   renderer,
   refine: env.PLAYBOOK_REFINE === "1",
 };
+const ugcDeps: UgcDeps = { db, claude: playbookDeps.claude, model: env.CLAUDE_LOCALIZE_MODEL, mail: realMailClient };
 function getWriter(): Copywriter {
   if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
   writer ??= new Copywriter(anthropicStructuredCall(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY })), {
@@ -82,6 +85,8 @@ await runLoop(db, {
       const r = await handleRefreshIgTokens(db);
       log.info("token expiry check finished", r);
     },
+    ugc_draft_offers: (job) => handleUgcDraftOffers(ugcDeps, job.payload as JobPayloads["ugc_draft_offers"]),
+    ugc_mail_sync: () => handleUgcMailSync(ugcDeps),
     sync_post_stats: async () => {
       const r = await handleSyncPostStats(db, graph);
       log.info("post stats synced", { ...r });

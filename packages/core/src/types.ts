@@ -172,7 +172,9 @@ export type JobType =
   | "build_template"
   | "generate_playbook_posts"
   | "run_playbooks"
-  | "sync_post_stats";
+  | "sync_post_stats"
+  | "ugc_draft_offers"
+  | "ugc_mail_sync";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -189,6 +191,10 @@ export interface JobPayloads {
   run_playbooks: Record<string, never>;
   /** Reads views, likes, … of recently published posts from Instagram into post_stats. */
   sync_post_stats: Record<string, never>;
+  /** Writes offers for the brand's creators in status "drafting". */
+  ugc_draft_offers: { brand_id: string };
+  /** For every brand with a mailbox: read replies, then send approved offers and due follow-ups. */
+  ugc_mail_sync: Record<string, never>;
 }
 
 export interface Job<T extends JobType = JobType> {

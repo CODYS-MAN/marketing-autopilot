@@ -32,6 +32,18 @@ draft → pending_review → approved → scheduled → publishing → published
 
 Nothing reaches `scheduled` without passing `approved`. Only the worker (service role) can move a variant into `publishing` or `published` or write publish results, so the dashboard can't post anything directly.
 
+## UGC outreach
+
+The **UGC** page finds creators, sends them paid offers and tracks the replies. Details: [docs/ugc/FIND-CREATORS-PROMPT.md](docs/ugc/FIND-CREATORS-PROMPT.md).
+
+1. **Find creators**: fill in who to find, copy the prompt into your own browsing agent (Claude, Codex, …), and get back `creators.csv`. The agent only reads public pages, slowly, signed out.
+2. **Creators**: import the CSV (deduplicated by platform + handle). Creators with an email start as *New*, the rest as *Needs DM*.
+3. **Draft offers**: the worker (`ugc_draft_offers`) has Claude write a first email and two follow-ups per creator from the offer under **Offer & mailbox**, in the creator's language.
+4. **Approve**: a person approves each creator (or ticks several). The `ugc_creators_guard` trigger keeps people from marking anything sent.
+5. **Send and track**: every 10 minutes `ugc_mail_sync` reads the inbox over IMAP (replies → *Replied*, "no"/"stop" → *Declined*, bounces → *Bounced*), then sends approved offers and due follow-ups over SMTP from the brand's mailbox. Limits: 3 emails per run and the daily limit (30 by default). Follow-ups go after 4 and 7 more days, and *No reply* after 7 more. Each email gets a fixed footer with the sender, postal address and an opt-out line. An address that was already contacted or said no is never emailed again.
+
+The mailbox uses an app password, kept in Vault (`set_ugc_mailbox_password`; only the service role can read it). A rejected password stops that mailbox until it's saved again, so the account isn't locked by retries.
+
 ## Running locally
 
 Prerequisites: Node 22 (`nvm use`), pnpm 9 (`corepack enable`), Docker Desktop, and the Supabase CLI.
