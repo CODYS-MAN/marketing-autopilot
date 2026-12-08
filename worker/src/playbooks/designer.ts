@@ -17,8 +17,15 @@ import {
   type TemplateBuildOutput,
   TemplateBuildOutputSchema,
   applyTranslation,
+  hasVisualKit,
+  isScreenshotField,
+  type KitForPrompt,
+  kitTemplateIssues,
+  usableScreenshotKeys,
+  VISUAL_KIT_RULES,
   validateSlides,
   validateTemplate,
+  visualKitPrompt,
 } from "@ma/core";
 import type { z } from "zod";
 import type { StructuredStream } from "../claude";
@@ -85,7 +92,28 @@ async function validatedCall<T extends z.ZodType>(
 // Template from a reference carousel
 // ---------------------------------------------------------------------------
 
-export function templateSystemPrompt(brand: BrandFacts): string {
+/** How a template may use images and fonts: only CSS without a kit, only kit assets with one. */
+function assetContract(kit: KitForPrompt | null | undefined): string {
+  if (!hasVisualKit(kit)) {
+    return `- Fonts: Google Fonts only, listed in "fonts" as "Family:wght@400;700" entries. Pick the closest match to each typeface in the reference.
+- Static HTML and CSS only: no <script>, no external images or URLs. Build decorations with CSS (shapes, gradients, borders, shadows), inline SVG, or emoji.`;
+  }
+  const uploaded = !!kit.visual.typography.font_asset_id;
+  return `- Fonts: ${
+    kit.visual.typography.family
+      ? uploaded
+        ? `the brand font "${kit.visual.typography.family}" is already loaded; use it by name and leave it out of "fonts" (add Google Fonts only for a second typeface the kit allows).`
+        : `use the brand font "${kit.visual.typography.family}" from Google Fonts (list it in "fonts" as "${kit.visual.typography.family}:wght@400;700;800" with the weights you use).`
+      : `Google Fonts only, listed in "fonts" as "Family:wght@400;700" entries.`
+  }
+- Static HTML and CSS only: no <script> and no external URLs. Images come only from the brand kit (see brand_kit_rules); build anything else (shapes, dividers, backgrounds) with CSS in kit colors.`;
+}
+
+function kitBlock(kit: KitForPrompt | null | undefined): string {
+  return hasVisualKit(kit) ? `\n${visualKitPrompt(kit)}\n\n${VISUAL_KIT_RULES}\n` : "";
+}
+
+export function templateSystemPrompt(brand: BrandFacts, kit?: KitForPrompt | null): string {
   return `You are a senior social media designer. You turn a reference Instagram carousel into a reusable HTML/CSS slide template for ${brand.name}, so new carousels can be made in the same visual style every day. A human approves the template before it is used.
 
 ${brandBlock(brand)}
@@ -95,16 +123,16 @@ ${brandBlock(brand)}
 - Text reaches a slide only through {{field}} placeholders. Make each placeholder the only content of its own element, e.g. <h1 class="title">{{headline}}</h1>. That element is the text box: give it a fixed width and a fixed or maximum height. The renderer shrinks a box's font size (down to 70%) until the text fits, and flags text that still doesn't.
 - Built-in placeholders, usable in any layout: ${BUILTIN_PLACEHOLDERS.map((p) => `{{${p}}}`).join(", ")} ({{handle}} renders as @handle).
 - Writers can wrap words in [[double brackets]] to emphasise them; they render as <span class="hl">…</span>. Style .hl to match how the reference emphasises words (colour, marker background, underline, weight).
-- Fonts: Google Fonts only, listed in "fonts" as "Family:wght@400;700" entries. Pick the closest match to each typeface in the reference.
-- Static HTML and CSS only: no <script>, no external images or URLs. Build decorations with CSS (shapes, gradients, borders, shadows), inline SVG, or emoji.
+${assetContract(kit)}
 - 3–6 layouts: at least one "hook" (first slide), one "body" (middle slides) and one "cta" (last slide). Mirror the kinds of slides the reference uses (e.g. numbered tip, list, quote, before/after, big statement).
 - Field max_chars: how many characters fit at the designed font size. Calibrate them honestly; writers will be held to them.
 - slide_count: based on the reference's length, between 2 and ${CAROUSEL_MAX_SLIDES}.
-- sample_slides: one complete example carousel for ${brand.name} that follows the playbook brief and shows off the layouts.
+- sample_slides: one complete example carousel for ${brand.name} that follows the playbook brief and shows off the layouts.${hasVisualKit(kit) ? " Screenshot fields hold a screenshot key from the brand kit." : ""}
 </template_contract>
+${kitBlock(kit)}
 
 <matching>
-Match the reference's look closely: background colours or gradients, typography (typefaces, weights, sizes, case, letter-spacing, line-height), alignment, margins and grid, how emphasis is drawn, slide numbers or progress markers, where the handle or branding sits, and decorative elements. Base every choice on the reference; where it shows nothing, stay simple and consistent with what it does show. Do not copy the reference's words, logos, photos, people or brand names; all text comes from fields.
+${hasVisualKit(kit) ? "Where the reference and the brand kit disagree (colors, fonts, logo), the brand kit wins: take the reference's layout, rhythm and hierarchy, in the brand's colors, fonts and assets.\n" : ""}Match the reference's look closely: background colours or gradients, typography (typefaces, weights, sizes, case, letter-spacing, line-height), alignment, margins and grid, how emphasis is drawn, slide numbers or progress markers, where the handle or branding sits, and decorative elements. Base every choice on the reference; where it shows nothing, stay simple and consistent with what it does show. Do not copy the reference's words, logos, photos, people or brand names; all text comes from fields.
 </matching>`;
 }
 
@@ -114,12 +142,16 @@ export interface TemplateBuildInput {
   references: ImageRef[];
   note?: string | null;
   previous?: CarouselTemplate | null;
+  /** The brand's visual kit, and images Claude should see from it (logos, references, layout previews). */
+  kit?: KitForPrompt | null;
+  kitImages?: ImageRef[];
 }
 
-function checkBuild(out: TemplateBuildOutput, brand: BrandFacts): SlideIssue[] {
-  const issues = validateTemplate(out.template);
+function checkBuild(out: TemplateBuildOutput, brand: BrandFacts, kit?: KitForPrompt | null): SlideIssue[] {
+  const issues = [...validateTemplate(out.template), ...(hasVisualKit(kit) ? kitTemplateIssues(out.template, kit) : [])];
   if (issues.length) return issues;
-  return validateSlides(out.template, out.sample_slides, { bannedClaims: brand.banned_claims, glossary: [] }).map((i) => ({
+  const screenshots = kit ? usableScreenshotKeys(kit) : [];
+  return validateSlides(out.template, out.sample_slides, { bannedClaims: brand.banned_claims, glossary: [], screenshots }).map((i) => ({
     ...i,
     message: `sample_slides: ${i.message}`,
   }));
@@ -130,6 +162,7 @@ export async function buildTemplate(call: StructuredStream, models: DesignerMode
   for (const r of input.references) {
     content.push({ type: "text", text: r.label }, r.block);
   }
+  for (const r of input.kitImages ?? []) content.push({ type: "text", text: r.label }, r.block);
   content.push({
     type: "text",
     text: `The images above are the reference carousel, in order (${input.references.length} slides).
@@ -144,8 +177,8 @@ Build the template and the sample carousel.`,
   });
   return validatedCall(
     call,
-    { model: models.master, system: templateSystemPrompt(input.brand), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
-    (out) => checkBuild(out, input.brand),
+    { model: models.master, system: templateSystemPrompt(input.brand, input.kit), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
+    (out) => checkBuild(out, input.brand, input.kit),
   );
 }
 
@@ -160,6 +193,7 @@ export interface TemplateRefineInput extends TemplateBuildInput {
 export async function refineTemplate(call: StructuredStream, models: DesignerModels, input: TemplateRefineInput) {
   const content: Anthropic.ContentBlockParam[] = [{ type: "text", text: "Reference carousel:" }];
   for (const r of input.references) content.push({ type: "text", text: r.label }, r.block);
+  for (const r of input.kitImages ?? []) content.push({ type: "text", text: r.label }, r.block);
   content.push({ type: "text", text: "Your template, rendered by headless Chrome with your sample slides:" });
   for (const r of input.rendered) content.push({ type: "text", text: r.label }, r.block);
   const overflow = input.overflow.filter((o) => o.fields.length);
@@ -178,8 +212,8 @@ Compare your rendered slides with the reference, slide by slide: layout and spac
   });
   return validatedCall(
     call,
-    { model: models.master, system: templateSystemPrompt(input.brand), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
-    (out) => checkBuild(out, input.brand),
+    { model: models.master, system: templateSystemPrompt(input.brand, input.kit), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
+    (out) => checkBuild(out, input.brand, input.kit),
   );
 }
 
@@ -194,14 +228,31 @@ ${t.layouts
   .map(
     (l) => `<layout name="${l.name}" role="${l.role}">
 ${l.description}
-${l.fields.map((f) => `- ${f.name} (at most ${f.max_chars} characters): ${f.description}`).join("\n")}
+${l.fields
+  .map((f) =>
+    isScreenshotField(f)
+      ? `- ${f.name} (screenshot): the key of one brand-kit screenshot that fits this slide — ${f.description}`
+      : `- ${f.name} (at most ${f.max_chars} characters): ${f.description}`,
+  )
+  .join("\n")}
 </layout>`,
   )
   .join("\n")}
 </template>`;
 }
 
-export function candidatesSystemPrompt(brand: BrandFacts, glossary: GlossaryTerm[], playbookPrompt: string, t: CarouselTemplate): string {
+/** The screenshots a writer can choose from, when the template has screenshot fields. */
+function screenshotChoices(t: CarouselTemplate, kit?: KitForPrompt | null): string {
+  if (!kit || !t.layouts.some((l) => l.fields.some(isScreenshotField))) return "";
+  const shots = kit.assets.filter((a) => a.kind === "screenshot" && a.storage_path && a.meta.outdated !== true);
+  if (!shots.length) return "\n<screenshots>(none uploaded: avoid layouts with screenshot fields)</screenshots>\n";
+  const a = (x: unknown) => String(x ?? "").replace(/"/g, "'");
+  return `\n<screenshots note="Real app screens. For a screenshot field, write exactly one key. Pick the screen that shows what the slide says; respect use_when / avoid_when.">
+${shots.map((s) => `<screenshot key="${s.key}" name="${a(s.label)}" category="${a(s.meta.category)}"${s.meta.useWhen ? ` use_when="${a(s.meta.useWhen)}"` : ""}${s.meta.avoidWhen ? ` avoid_when="${a(s.meta.avoidWhen)}"` : ""}>${a(s.meta.description)}</screenshot>`).join("\n")}
+</screenshots>\n`;
+}
+
+export function candidatesSystemPrompt(brand: BrandFacts, glossary: GlossaryTerm[], playbookPrompt: string, t: CarouselTemplate, kit?: KitForPrompt | null): string {
   return `You write Instagram carousels for ${brand.name}. Each day you propose several candidate carousels; a human picks one and approves it before anything is posted.
 
 ${brandBlock(brand)}
@@ -211,7 +262,7 @@ ${playbookPrompt || "(none)"}
 </playbook_brief>
 
 ${templateGuide(t)}
-
+${screenshotChoices(t, kit)}
 <rules>
 - Only state things supported by the product facts. Never use the banned claims, in any wording.
 - Write every field in English (en-US); other languages are made from it later.
@@ -237,6 +288,7 @@ export interface CandidatesInput {
   recent: { title: string; angle: string }[];
   /** Set when the playbook takes its topics from audiences: every candidate is about this. */
   topic?: CandidateTopic;
+  kit?: KitForPrompt | null;
 }
 
 export function candidatesRequest(input: Pick<CandidatesInput, "count" | "date" | "recent" | "topic">): string {
@@ -262,12 +314,12 @@ Each candidate should make this audience feel understood: name the pain the way 
 
 export async function writeCandidates(call: StructuredStream, models: DesignerModels, input: CandidatesInput) {
   const first: Anthropic.MessageParam = { role: "user", content: candidatesRequest(input) };
-  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary };
+  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary, screenshots: input.kit ? usableScreenshotKeys(input.kit) : [] };
   return validatedCall(
     call,
     {
       model: models.master,
-      system: candidatesSystemPrompt(input.brand, input.glossary, input.playbookPrompt, input.template),
+      system: candidatesSystemPrompt(input.brand, input.glossary, input.playbookPrompt, input.template, input.kit),
       first,
       schema: CandidatesOutputSchema,
       effort: "high",
@@ -293,17 +345,28 @@ export interface TranscreateSlidesInput {
   template: CarouselTemplate;
   locale: string;
   master: Slide[];
+  kit?: KitForPrompt | null;
+}
+
+/** Screenshot fields aren't translated: they keep the master's screenshot. */
+function keepScreenshots(template: CarouselTemplate, master: Slide[], slides: Slide[]): Slide[] {
+  const shotFields = new Map(template.layouts.map((l) => [l.name, new Set(l.fields.filter(isScreenshotField).map((f) => f.name))]));
+  return slides.map((s, i) => ({
+    layout: s.layout,
+    fields: s.fields.map((f) => (shotFields.get(s.layout)?.has(f.name) ? { name: f.name, value: master[i]!.fields.find((m) => m.name === f.name)?.value ?? "" } : f)),
+  }));
 }
 
 /** Room translations get over max_chars; the renderer shrinks text a little to fit. */
 const TRANSLATION_SLACK = 1.15;
 
 export async function transcreateSlides(call: StructuredStream, models: DesignerModels, input: TranscreateSlidesInput) {
-  const limits = new Map(input.template.layouts.map((l) => [l.name, new Map(l.fields.map((f) => [f.name, f.max_chars]))]));
+  const limits = new Map(input.template.layouts.map((l) => [l.name, new Map(l.fields.filter((f) => !isScreenshotField(f)).map((f) => [f.name, f.max_chars]))]));
   const source = input.master.map((s, i) => ({
     slide: i + 1,
-    fields: s.fields.map((f) => ({ name: f.name, max_chars: limits.get(s.layout)?.get(f.name) ?? 100, value: f.value })),
+    fields: s.fields.filter((f) => limits.get(s.layout)?.has(f.name)).map((f) => ({ name: f.name, max_chars: limits.get(s.layout)?.get(f.name) ?? 100, value: f.value })),
   }));
+  const translated = (out: z.infer<typeof SlidesTranslationSchema>) => keepScreenshots(input.template, input.master, applyTranslation(input.master, out));
   const system = `You transcreate Instagram carousel slides for ${input.brand.name}. A human reviews them before posting.
 
 ${brandBlock(input.brand)}
@@ -324,13 +387,14 @@ ${JSON.stringify(source, null, 1)}
     { model: models.localize, system, first, schema: SlidesTranslationSchema, effort: "medium" },
     (out) => {
       if (out.slides.length !== input.master.length) return [{ code: "count", message: `Return exactly ${input.master.length} slides.` }];
-      return validateSlides(input.template, applyTranslation(input.master, out), {
+      return validateSlides(input.template, translated(out), {
         bannedClaims: input.brand.banned_claims,
         glossary: input.glossary,
         sourceText: slidesText(input.master),
         maxCharsSlack: TRANSLATION_SLACK,
+        screenshots: input.kit ? usableScreenshotKeys(input.kit) : undefined,
       });
     },
   );
-  return { slides: applyTranslation(input.master, output), notes: output.notes, issues };
+  return { slides: translated(output), notes: output.notes, issues };
 }

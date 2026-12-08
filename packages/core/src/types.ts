@@ -14,6 +14,8 @@ export interface Brand {
   cta: string;
   app_store_url: string | null;
   default_hashtags: string[];
+  /** Colors, typography and rules of the visual brand kit (see brandkit.ts). */
+  visual?: unknown;
   created_at: string;
   updated_at: string;
 }

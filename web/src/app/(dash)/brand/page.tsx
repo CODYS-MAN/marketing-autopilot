@@ -1,20 +1,68 @@
-import type { Brand, GlossaryTermRow } from "@ma/core";
+import { BRAND_KIT_BUCKET, type Brand, type BrandAsset, type GlossaryTermRow, normalizeVisual } from "@ma/core";
+import Link from "next/link";
 import { SubmitButton } from "@/components/submit-button";
 import { requireUser } from "@/lib/auth";
 import { deleteGlossaryTerm } from "./actions";
 import { BrandForm, GlossaryForm } from "./forms";
+import { type KitAsset, VisualKit } from "./visual-kit";
 
-export default async function BrandPage() {
+const TABS = [
+  { key: "voice", label: "Voice & facts" },
+  { key: "visual", label: "Visual" },
+  { key: "glossary", label: "Glossary" },
+] as const;
+
+export default async function BrandPage({ searchParams }: PageProps<"/brand">) {
+  const sp = await searchParams;
   const { supabase } = await requireUser();
   const { data: brand } = await supabase.from("brands").select("*").order("created_at").limit(1).maybeSingle<Brand>();
-  const { data: terms } = brand
-    ? await supabase.from("glossary_terms").select("*").eq("brand_id", brand.id).order("term").returns<GlossaryTermRow[]>()
-    : { data: [] as GlossaryTermRow[] };
+  const tab = brand ? (TABS.find((t) => t.key === sp.tab)?.key ?? "voice") : "voice";
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Brand kit</h1>
+        <p className="max-w-2xl text-sm text-zinc-500">
+          Everything Claude reads and uses before it writes a caption or builds a slide. Visual assets are used as-is: Claude never redraws the logo or the app UI.
+        </p>
+      </div>
+      <nav className="flex gap-1 border-b border-zinc-200" role="tablist">
+        {TABS.map((t) => (
+          <Link
+            key={t.key}
+            role="tab"
+            aria-selected={tab === t.key}
+            href={t.key === "voice" ? "/brand" : `/brand?tab=${t.key}`}
+            className={`-mb-px border-b-2 px-4 py-3 text-sm ${tab === t.key ? "border-zinc-900 font-semibold text-zinc-900" : "border-transparent font-medium text-zinc-500 hover:text-zinc-800"}`}
+          >
+            {t.label}
+          </Link>
+        ))}
+      </nav>
+      {tab === "voice" && <VoiceTab brand={brand} />}
+      {tab === "visual" && brand && <VisualTab supabase={supabase} brand={brand} />}
+      {tab === "glossary" && brand && <GlossaryTab supabase={supabase} brand={brand} />}
+    </div>
+  );
+}
+
+type Supabase = Awaited<ReturnType<typeof requireUser>>["supabase"];
+
+async function VisualTab({ supabase, brand }: { supabase: Supabase; brand: Brand }) {
+  const { data } = await supabase.from("brand_assets").select("*").eq("brand_id", brand.id).order("sort").order("created_at").returns<BrandAsset[]>();
+  const rows = (data ?? []).filter((a) => a.key);
+  const paths = rows.map((a) => a.storage_path).filter((p): p is string => !!p);
+  const { data: signed } = paths.length ? await supabase.storage.from(BRAND_KIT_BUCKET).createSignedUrls(paths, 3600) : { data: [] };
+  const urls = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
+  const assets: KitAsset[] = rows.map((a) => ({ ...a, url: a.storage_path ? (urls.get(a.storage_path) ?? null) : null }));
+  return <VisualKit brandId={brand.id} initialVisual={normalizeVisual(brand.visual)} assets={assets} />;
+}
+
+function VoiceTab({ brand }: { brand: Brand | null }) {
+  return (
+    <div className="max-w-3xl">
       <section className="card">
-        <h1 className="mb-1 text-lg font-semibold">Brand kit</h1>
+        <h2 className="mb-1 font-semibold">Voice &amp; facts</h2>
         <p className="mb-4 text-sm text-zinc-500">
           Everything Claude reads before writing a caption. Captions are checked against banned claims and the glossary before
           you see them.
@@ -22,7 +70,14 @@ export default async function BrandPage() {
         {!brand && <p className="mb-4 rounded bg-amber-50 p-2 text-sm text-amber-900">Set up your brand to get started.</p>}
         <BrandForm brand={brand} />
       </section>
+    </div>
+  );
+}
 
+async function GlossaryTab({ supabase, brand }: { supabase: Supabase; brand: Brand }) {
+  const { data: terms } = await supabase.from("glossary_terms").select("*").eq("brand_id", brand.id).order("term").returns<GlossaryTermRow[]>();
+  return (
+    <div className="max-w-3xl">
       <section className="card h-fit">
         <h2 className="mb-1 font-semibold">Glossary</h2>
         <p className="mb-3 text-sm text-zinc-500">

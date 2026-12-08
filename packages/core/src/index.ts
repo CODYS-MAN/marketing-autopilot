@@ -6,3 +6,4 @@ export * from "./types";
 export * from "./locales";
 export * from "./playbook";
 export * from "./ugc";
+export * from "./brandkit";

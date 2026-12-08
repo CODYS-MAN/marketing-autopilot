@@ -31,7 +31,11 @@ export type LayoutRole = "hook" | "body" | "cta";
 export const TemplateFieldSchema = z.object({
   name: z.string().describe("Placeholder name: lowercase letters, digits and underscores, e.g. headline"),
   description: z.string().describe("What text goes here, e.g. 'the hook: a bold promise or question'"),
-  max_chars: z.number().int().describe("Most characters that still fit the box at the designed font size"),
+  max_chars: z.number().int().describe("Most characters that still fit the box at the designed font size (0 for screenshot fields)"),
+  kind: z
+    .enum(["text", "screenshot"])
+    .optional()
+    .describe('"text" (default) for words; "screenshot" for an app screen from the brand kit, used only as <img src="{{field}}">'),
 });
 
 export const LayoutSchema = z.object({
@@ -154,7 +158,12 @@ export interface CandidateTopic {
 // Filling and rendering
 // ---------------------------------------------------------------------------
 
-const PLACEHOLDER_RE = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+const PLACEHOLDER_RE = /\{\{\s*([a-zA-Z0-9_]+|asset:[a-z0-9-]+)\s*\}\}/g;
+
+/** Older templates have no field kinds: everything is text. */
+export function isScreenshotField(f: { kind?: string }): boolean {
+  return f.kind === "screenshot";
+}
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -186,6 +195,8 @@ export interface SlideContext {
   total: number;
   handle: string;
   brand: string;
+  /** Brand-kit files by key, as data: URLs (logos, mockups, screenshots…). */
+  assets?: Record<string, string>;
 }
 
 /** Inner HTML of one slide: the layout with its placeholders filled. */
@@ -196,9 +207,13 @@ export function fillLayout(layout: Layout, slide: Slide, ctx: SlideContext): str
     handle: ctx.handle ? `@${ctx.handle.replace(/^@/, "")}` : "",
     brand: ctx.brand,
   };
-  const own = new Set(layout.fields.map((f) => f.name));
+  const own = new Map(layout.fields.map((f) => [f.name, f]));
+  const asset = (key: string) => escapeHtml(ctx.assets?.[key] ?? "");
   return layout.html.replace(PLACEHOLDER_RE, (_m, name: string) => {
-    if (own.has(name)) return `<span data-field="${name}">${formatSlideText(fieldValue(slide, name))}</span>`;
+    if (name.startsWith("asset:")) return asset(name.slice(6));
+    const field = own.get(name);
+    if (field && isScreenshotField(field)) return asset(fieldValue(slide, name).trim());
+    if (field) return `<span data-field="${name}">${formatSlideText(fieldValue(slide, name))}</span>`;
     if (name in builtins) return escapeHtml(builtins[name]!);
     return "";
   });
@@ -214,7 +229,7 @@ export function googleFontsUrl(fonts: string[]): string | null {
 }
 
 /** A full HTML document for one slide, sized exactly 1080×1350. Scripts are stripped. */
-export function slideDocument(template: Pick<CarouselTemplate, "fonts" | "css">, innerHtml: string): string {
+export function slideDocument(template: Pick<CarouselTemplate, "fonts" | "css">, innerHtml: string, extraCss = ""): string {
   const fontsUrl = googleFontsUrl(template.fonts);
   const strip = (s: string) => s.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<\/?(iframe|object|embed)[^>]*>/gi, "");
   return `<!doctype html>
@@ -226,17 +241,22 @@ html, body { margin: 0; padding: 0; width: ${SLIDE_WIDTH}px; height: ${SLIDE_HEI
 .slide { position: relative; width: ${SLIDE_WIDTH}px; height: ${SLIDE_HEIGHT}px; overflow: hidden; }
 img:not([src^="data:"]) { display: none; }
 </style>
+${extraCss ? `<style>${extraCss.replace(/<\/style/gi, "")}</style>` : ""}
 <style>${strip(template.css).replace(/<\/style/gi, "")}</style>
 </head><body><div class="slide">${strip(innerHtml)}</div></body></html>`;
 }
 
 /** One HTML document per slide of a carousel. */
-export function carouselDocuments(template: CarouselTemplate, slides: Slide[], ctx: Omit<SlideContext, "index" | "total">): string[] {
+export function carouselDocuments(
+  template: CarouselTemplate,
+  slides: Slide[],
+  ctx: Omit<SlideContext, "index" | "total"> & { extraCss?: string },
+): string[] {
   const byName = new Map(template.layouts.map((l) => [l.name, l]));
   return slides.map((slide, i) => {
     const layout = byName.get(slide.layout);
     if (!layout) throw new Error(`Unknown layout "${slide.layout}"`);
-    return slideDocument(template, fillLayout(layout, slide, { ...ctx, index: i + 1, total: slides.length }));
+    return slideDocument(template, fillLayout(layout, slide, { ...ctx, index: i + 1, total: slides.length }), ctx.extraCss);
   });
 }
 
@@ -258,9 +278,10 @@ export function validateTemplate(t: CarouselTemplate): SlideIssue[] {
     for (const f of l.fields) {
       if (!/^[a-z][a-z0-9_]*$/.test(f.name)) add(`Layout "${l.name}": field name "${f.name}" must be lowercase letters, digits, underscores.`);
       if (!used.includes(f.name)) add(`Layout "${l.name}": field "${f.name}" is never used as {{${f.name}}} in its html.`);
-      if (!(f.max_chars > 0)) add(`Layout "${l.name}": field "${f.name}" needs a positive max_chars.`);
+      if (!isScreenshotField(f) && !(f.max_chars > 0)) add(`Layout "${l.name}": field "${f.name}" needs a positive max_chars.`);
     }
     for (const p of used) {
+      if (p.startsWith("asset:")) continue; // checked against the brand kit
       if (!l.fields.some((f) => f.name === p) && !(BUILTIN_PLACEHOLDERS as readonly string[]).includes(p)) {
         add(`Layout "${l.name}": {{${p}}} is neither one of its fields nor a builtin (${BUILTIN_PLACEHOLDERS.join(", ")}).`);
       }
@@ -281,6 +302,8 @@ export interface SlideRules {
   sourceText?: string;
   /** Allowed overshoot of max_chars (1.0 = none). Translations get a little room; the renderer shrinks text to fit. */
   maxCharsSlack?: number;
+  /** Screenshot keys a screenshot field may hold (from the brand kit). */
+  screenshots?: string[];
 }
 
 export function slidesText(slides: Slide[]): string {
@@ -311,6 +334,19 @@ export function validateSlides(template: CarouselTemplate, slides: Slide[], rule
       issues.push({ code: "layout_role", message: `${where} must use a "body" layout.` });
     }
     for (const f of layout.fields) {
+      if (isScreenshotField(f)) {
+        const key = fieldValue(slide, f.name).trim();
+        const options = rules.screenshots ?? [];
+        if (!options.includes(key)) {
+          issues.push({
+            code: "screenshot",
+            message: options.length
+              ? `${where}: "${f.name}" must be the key of one brand-kit screenshot (${options.join(", ")}); got "${key}".`
+              : `${where}: "${f.name}" needs a screenshot, but the brand kit has none. Upload screenshots or use a layout without one.`,
+          });
+        }
+        continue;
+      }
       const value = plainSlideText(fieldValue(slide, f.name));
       if (!value) issues.push({ code: "empty_field", message: `${where}: "${f.name}" is empty.` });
       const limit = Math.floor(f.max_chars * slack);

@@ -23,6 +23,7 @@ import { PermanentJobError } from "../generation";
 import { log } from "../log";
 import type { RenderedSlide, SlideRenderer } from "../render/renderer";
 import { buildTemplate, type DesignerModels, type ImageRef, refineTemplate, transcreateSlides, writeCandidates } from "./designer";
+import { kitImagesForClaude, kitRenderContext, loadKit } from "./kit";
 
 export interface PlaybookDeps {
   db: Db;
@@ -88,9 +89,14 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
   const references: ImageRef[] = [];
   for (const [i, m] of pb.reference_media.entries()) references.push(await downloadImage(db, m, `Reference slide ${i + 1}:`));
 
+  const kit = await loadKit(db, brand.id, brand.visual);
+  const kitImages = await kitImagesForClaude(db, kit);
   const call = deps.claude();
-  const input = { brand, playbookPrompt: pb.prompt, references, note: pb.template_note, previous: pb.template };
-  const renderBuild = (out: TemplateBuildOutput) => deps.renderer.render(carouselDocuments(out.template, out.sample_slides, { handle, brand: brand.name }));
+  const input = { brand, playbookPrompt: pb.prompt, references, note: pb.template_note, previous: pb.template, kit, kitImages };
+  const renderBuild = async (out: TemplateBuildOutput) => {
+    const ctx = await kitRenderContext(db, kit, out.template, [out.sample_slides]);
+    return deps.renderer.render(carouselDocuments(out.template, out.sample_slides, { handle, brand: brand.name, ...ctx }));
+  };
 
   let { output, issues } = await buildTemplate(call, deps.models, input);
   let rendered = await renderBuild(output);
@@ -175,6 +181,7 @@ export async function handleGeneratePlaybookPosts(
   }
   const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
   const glossary = await must<GlossaryTermRow[]>(db.from("glossary_terms").select("*").eq("brand_id", brand.id), "load glossary");
+  const kit = await loadKit(db, brand.id, brand.visual);
 
   // 1. Candidate slide content (one Claude call), persisted as briefs so a retry continues from here.
   let briefs = await must<Brief[]>(
@@ -200,6 +207,7 @@ export async function handleGeneratePlaybookPosts(
       date: today,
       recent: recent.map((r) => ({ title: r.title, angle: r.notes.split("\n")[0] ?? "" })),
       topic,
+      kit,
     });
     if (issues.length) log.warn("candidates still have issues", { playbook: pb.id, issues });
     const rows = output.candidates.map((c) => ({
@@ -238,12 +246,14 @@ export async function handleGeneratePlaybookPosts(
           template,
           locale,
           master: brief.slides,
+          kit,
         });
         slides = t.slides;
         warnings.push(...t.issues.map((i: SlideIssue) => `${locale}: ${i.message}`));
         if (t.notes) warnings.push(`${locale} translator note: ${t.notes}`);
       }
-      const rendered = await deps.renderer.render(carouselDocuments(template, slides, { handle: handleFor(locale), brand: brand.name }));
+      const kitCtx = await kitRenderContext(db, kit, template, [slides]);
+      const rendered = await deps.renderer.render(carouselDocuments(template, slides, { handle: handleFor(locale), brand: brand.name, ...kitCtx }));
       for (const o of overflowNotes(rendered)) warnings.push(`${locale} slide ${o.slide}: text doesn't fit in ${o.fields.join(", ")}`);
       localeMedia[locale] = await uploadJpegs(db, `${pb.owner_id}/${brief.id}/${locale}`, rendered);
       // Save progress per locale so a retry doesn't redo finished renders.
