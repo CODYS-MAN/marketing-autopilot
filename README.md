@@ -32,6 +32,21 @@ draft → pending_review → approved → scheduled → publishing → published
 
 Nothing reaches `scheduled` without passing `approved`. Only the worker (service role) can move a variant into `publishing` or `published` or write publish results, so the dashboard can't post anything directly.
 
+## TikTok
+
+TikTok accounts connect with TikTok Login Kit (**Accounts → Connect TikTok**). Posts go out through the Content Posting API (Direct Post):
+- Carousels and images become **photo posts**: the caption's first line is the title (≤ 90 characters). TikTok pulls the images from signed, 2-hour links on the dashboard's verified `/m/` prefix.
+- Reels become **videos**, uploaded in chunks from Storage.
+
+Claude writes a separate TikTok caption per language from the English master. Every TikTok variant has a "Post to TikTok" panel in the review queue, built to TikTok's Content Sharing Guidelines:
+- the creator's nickname;
+- who can see the post (no default);
+- Comment / Duet / Stitch;
+- commercial-content disclosure;
+- the consent line.
+
+The settings are checked against TikTok's live creator info when approving and again before posting. The publish id is saved, so a retry polls instead of posting twice. Access tokens (2 h) are refreshed as needed, and the 180-day refresh tokens by a daily job (`refresh_tiktok_tokens`). Stats come from `/v2/video/query/` with the 6-hourly sync. Until the TikTok app passes TikTok's audit (`TIKTOK_AUDITED=0`), posts are "Only me". Setup: [docs/SETUP.md § 7](docs/SETUP.md).
+
 ## UGC outreach
 
 The **UGC** page finds creators, sends them paid offers and tracks the replies. Details: [docs/ugc/FIND-CREATORS-PROMPT.md](docs/ugc/FIND-CREATORS-PROMPT.md).

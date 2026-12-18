@@ -1,7 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
-const PUBLIC_PATHS = ["/login", "/auth/"];
+// /m/: signed media links TikTok pulls photos from (no session; the link itself is the key).
+const PUBLIC_PATHS = ["/login", "/auth/", "/m/"];
 
 /** Refreshes the Supabase session cookie and sends signed-out users to /login. */
 export async function proxy(request: NextRequest) {

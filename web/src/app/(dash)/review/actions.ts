@@ -1,9 +1,24 @@
 "use server";
-import { type Account, type Brand, canTransition, EDITABLE_STATUSES, fromLocalInputValue, normalizeHashtags, type Variant } from "@ma/core";
+import {
+  type Account,
+  type Brand,
+  canTransition,
+  EDITABLE_STATUSES,
+  fromLocalInputValue,
+  normalizeHashtags,
+  parseTikTokOptions,
+  type TikTokCreatorInfo,
+  type TikTokPostOptions,
+  tiktokOptionIssues,
+  tiktokPostKind,
+  type Variant,
+} from "@ma/core";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireBrand } from "@/lib/auth";
+import { serverEnv } from "@/lib/env";
 import { checkCaption, freeSlotFor } from "@/lib/review";
+import { creatorInfo } from "@/lib/tiktok";
 
 export type ActionResult = { ok?: string; error?: string };
 
@@ -33,6 +48,24 @@ function parseEdit(form: FormData) {
   });
 }
 
+/** TikTok post settings from the review form (present only on TikTok variants). */
+function tiktokOptionsFrom(form: FormData): TikTokPostOptions | null {
+  if (form.get("tt_present") !== "1") return null;
+  const on = (k: string) => form.get(k) === "on";
+  const privacy = String(form.get("tt_privacy") ?? "");
+  return parseTikTokOptions({
+    privacy_level: privacy || null,
+    allow_comment: on("tt_comment"),
+    allow_duet: on("tt_duet"),
+    allow_stitch: on("tt_stitch"),
+    commercial: on("tt_commercial"),
+    your_brand: on("tt_commercial") && on("tt_your_brand"),
+    branded_content: on("tt_commercial") && on("tt_branded"),
+    is_aigc: on("tt_aigc"),
+    consent: on("tt_consent"),
+  });
+}
+
 /** Apply caption/hashtag/slot edits (if any) and return the updated variant. */
 async function applyEdits(ctx: Ctx, form: FormData): Promise<{ v: Variant; a: Account }> {
   const e = parseEdit(form);
@@ -46,6 +79,8 @@ async function applyEdits(ctx: Ctx, form: FormData): Promise<{ v: Variant; a: Ac
     if (!at) throw new Error("Invalid date/time");
     if (at.toISOString() !== (v.scheduled_at ? new Date(v.scheduled_at).toISOString() : null)) patch.scheduled_at = at.toISOString();
   }
+  const tt = v.platform === "tiktok" ? tiktokOptionsFrom(form) : null;
+  if (tt && JSON.stringify(tt) !== JSON.stringify(parseTikTokOptions(v.platform_options))) patch.platform_options = tt;
   if (Object.keys(patch).length === 0) return { v, a };
   if (!EDITABLE_STATUSES.includes(v.status)) throw new Error(`A ${v.status} variant can't be edited; unschedule it first`);
   const { issues } = await checkCaption(ctx.supabase, { ...v, ...patch }, ctx.brand as Brand);
@@ -61,6 +96,17 @@ async function approveOne(ctx: Ctx, v: Variant, a: Account): Promise<string | nu
   if (a.status !== "connected") return `@${a.handle} needs to be reconnected first`;
   const { blocking } = await checkCaption(ctx.supabase, v, ctx.brand as Brand);
   if (blocking.length) return blocking.map((i) => i.message).join(" ");
+  if (a.platform === "tiktok") {
+    // TikTok's rules: the person's settings must fit what the creator can do right now.
+    let info: TikTokCreatorInfo;
+    try {
+      info = await creatorInfo(a);
+    } catch (e) {
+      return `Couldn't check the TikTok account: ${(e as Error).message}`;
+    }
+    const issues = tiktokOptionIssues(parseTikTokOptions(v.platform_options), info, { kind: tiktokPostKind(v.kind), audited: serverEnv.tiktokAudited() });
+    if (issues.length) return issues.join(" ");
+  }
 
   // Slot must be in the future; otherwise take the next free one.
   let at = v.scheduled_at ? new Date(v.scheduled_at) : null;
@@ -80,6 +126,18 @@ async function approveOne(ctx: Ctx, v: Variant, a: Account): Promise<string | nu
   }
   await ctx.supabase.from("audit_log").insert({ action: "variant_approved", entity: "variant", entity_id: v.id, data: { scheduled_at: at.toISOString() } });
   return null;
+}
+
+/** For the review panel: what TikTok lets this creator do right now. */
+export async function getTikTokCreatorInfo(variantId: string): Promise<{ info?: TikTokCreatorInfo; audited?: boolean; error?: string }> {
+  try {
+    const ctx = await requireBrand();
+    const { a } = await load(ctx, z.string().uuid().parse(variantId));
+    if (a.platform !== "tiktok") return { error: "Not a TikTok account" };
+    return { info: await creatorInfo(a), audited: serverEnv.tiktokAudited() };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
 export async function saveVariant(_prev: ActionResult, form: FormData): Promise<ActionResult> {

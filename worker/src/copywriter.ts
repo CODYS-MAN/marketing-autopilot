@@ -23,6 +23,8 @@ export interface CopyContext {
   mediaKind: "image" | "carousel" | "video";
   briefTitle: string;
   briefNotes: string;
+  /** Default Instagram. */
+  platform?: "instagram" | "tiktok";
 }
 
 export interface MasterRequest extends CopyContext {
@@ -33,6 +35,14 @@ export interface MasterRequest extends CopyContext {
 }
 
 export interface TranscreateRequest extends CopyContext {
+  locale: string;
+  master: Pick<CaptionOutput, "caption" | "hashtags">;
+  note?: string;
+  previous?: Pick<CaptionOutput, "caption" | "hashtags">;
+}
+
+/** A TikTok caption in `locale`, written from the English master. */
+export interface TikTokRequest extends CopyContext {
   locale: string;
   master: Pick<CaptionOutput, "caption" | "hashtags">;
   note?: string;
@@ -91,7 +101,8 @@ function glossaryBlock(glossary: GlossaryTerm[]): string {
 /** Stable per-brand system prompt (cached). Per-request details go in the user turn. */
 export function buildSystemPrompt(ctx: CopyContext): string {
   const b = ctx.brand;
-  return `You write Instagram captions for ${b.name}. Every caption is reviewed by a human before it is posted.
+  const tiktok = ctx.platform === "tiktok";
+  return `You write ${tiktok ? "TikTok" : "Instagram"} captions for ${b.name}. Every caption is reviewed by a human before it is posted.
 
 <brand>
 <product_facts>
@@ -108,16 +119,23 @@ ${b.voice || "(not provided)"}
 <rules>
 - Only state things supported by the product facts. Ad and post claims must match what the App Store listing says.
 - Never use these claims or phrases, in any language: ${b.banned_claims.length ? b.banned_claims.map((c) => `"${c}"`).join(", ") : "(none listed)"}.
-- Instagram limits: caption plus hashtags at most ${IG_LIMITS.captionMaxChars} characters; at most ${IG_LIMITS.hashtagsMax} hashtags in total. Aim for 3–12 well-chosen hashtags.
-- Links in Instagram captions are not clickable; point to "link in bio" instead of pasting the URL.
+${tiktok ? TIKTOK_RULES : INSTAGRAM_RULES}
 - Put hashtags only in the "hashtags" array (no leading #, letters/digits/underscore only), never in the caption body.
-- Start with a hook that works in the first 125 characters, since Instagram truncates there.
 </rules>
 
 <glossary>
 ${glossaryBlock(ctx.glossary)}
 </glossary>`;
 }
+
+const INSTAGRAM_RULES = `- Instagram limits: caption plus hashtags at most ${IG_LIMITS.captionMaxChars} characters; at most ${IG_LIMITS.hashtagsMax} hashtags in total. Aim for 3–12 well-chosen hashtags.
+- Links in Instagram captions are not clickable; point to "link in bio" instead of pasting the URL.
+- Start with a hook that works in the first 125 characters, since Instagram truncates there.`;
+
+const TIKTOK_RULES = `- TikTok style: short and spoken, like the creator talking to camera. 1–3 short lines; no long paragraphs.
+- The first line is the hook and, on photo posts, the post's title: at most 90 characters, no hashtags.
+- Caption plus hashtags at most 2200 characters. Use 3–6 hashtags that people on TikTok actually search (topic + niche + one broad one).
+- Links aren't clickable on TikTok; say "link in bio" instead of pasting a URL.`;
 
 function describeMedia(ctx: CopyContext, imageCount: number): string {
   const kind =
@@ -182,6 +200,29 @@ Write the "notes" field in English.`,
   };
 }
 
+export function buildTikTokMessage(req: TikTokRequest): Anthropic.MessageParam {
+  const english = req.locale.toLowerCase().startsWith("en");
+  return {
+    role: "user",
+    content: `Write the TikTok caption for this post${english ? "" : ` in ${req.locale}, as a native ${req.locale} creator would write it (transcreate, don't translate literally; follow the glossary exactly)`}.
+
+Start from the Instagram master caption below: keep its message and call to action, but rewrite it for TikTok. ${
+      req.mediaKind === "video" ? "It's a video post: the caption sits under the video." : "It's a TikTok photo post: the first line becomes the title (at most 90 characters)."
+    } Pick hashtags people search on TikTok${english ? "" : ` in that market`}.
+
+${describeMedia(req, 0)}
+
+<master_caption locale="en-US">
+${req.master.caption}
+</master_caption>
+<master_hashtags>${req.master.hashtags.join(" ")}</master_hashtags>
+<creator_notes>${req.briefNotes || "(none)"}</creator_notes>
+${feedbackBlock(req.note, req.previous)}
+
+Write the "notes" field in English.`,
+  };
+}
+
 function issuesFeedback(issues: CaptionIssue[]): string {
   return `Your caption breaks these rules:\n${issues.map((i) => `- ${i.message}`).join("\n")}\n\nReturn a corrected version.`;
 }
@@ -194,7 +235,7 @@ function issuesFeedback(issues: CaptionIssue[]): string {
 export async function writeValidated(
   call: StructuredCall,
   args: { model: string; system: string; first: Anthropic.MessageParam; sourceText?: string },
-  rules: { bannedClaims: string[]; glossary: GlossaryTerm[] },
+  rules: { bannedClaims: string[]; glossary: GlossaryTerm[]; platform?: "instagram" | "tiktok"; tiktokPhoto?: boolean },
   maxAttempts = 3,
 ): Promise<CopyResult> {
   const messages: Anthropic.MessageParam[] = [args.first];
@@ -235,6 +276,21 @@ export class Copywriter {
         sourceText: req.master.caption,
       },
       { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+    );
+  }
+
+  writeTikTok(req: TikTokRequest): Promise<CopyResult> {
+    const ctx = { ...req, platform: "tiktok" as const };
+    return writeValidated(
+      this.call,
+      {
+        // The master model for English, the cheaper one for other languages (as for Instagram).
+        model: req.locale.toLowerCase().startsWith("en") ? this.models.master : this.models.localize,
+        system: buildSystemPrompt(ctx),
+        first: buildTikTokMessage(ctx),
+        sourceText: req.master.caption,
+      },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary, platform: "tiktok", tiktokPhoto: req.mediaKind !== "video" },
     );
   }
 }

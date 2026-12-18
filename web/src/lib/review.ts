@@ -18,6 +18,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export const BLOCKING: CaptionIssue["code"][] = [
   "empty_caption",
   "caption_too_long",
+  "title_too_long",
   "too_many_hashtags",
   "invalid_hashtag",
   "duplicate_hashtag",
@@ -26,13 +27,15 @@ export const BLOCKING: CaptionIssue["code"][] = [
 
 export async function checkCaption(
   supabase: SupabaseClient,
-  variant: Pick<Variant, "caption" | "hashtags" | "locale" | "brief_id">,
+  variant: Pick<Variant, "caption" | "hashtags" | "locale" | "brief_id"> & Partial<Pick<Variant, "platform" | "kind">>,
   brand: Brand,
 ) {
   const { data: glossary } = await supabase.from("glossary_terms").select("*").eq("brand_id", brand.id).returns<GlossaryTermRow[]>();
   const { data: brief } = await supabase.from("briefs").select("master").eq("id", variant.brief_id).maybeSingle();
   const master = (brief?.master as { caption?: string } | null)?.caption;
   const issues = validateCaption(variant, {
+    platform: variant.platform,
+    tiktokPhoto: variant.platform === "tiktok" && variant.kind !== "reel",
     bannedClaims: brand.banned_claims,
     glossary: glossaryForLocale(glossary ?? [], variant.locale),
     sourceText: isMasterLocale(variant.locale) ? undefined : master,

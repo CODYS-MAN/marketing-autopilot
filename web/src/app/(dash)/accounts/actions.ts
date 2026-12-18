@@ -2,6 +2,8 @@
 import { isValidTimeZone, PostingSlotsSchema } from "@ma/core";
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { serverEnv } from "@/lib/env";
+import { revoke as revokeTikTok } from "@/lib/tiktok";
 import { requireUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 
@@ -48,9 +50,15 @@ export async function disconnectAccount(_prev: FormState, form: FormData): Promi
   const { supabase } = await requireUser();
   const id = z.string().uuid().parse(form.get("id"));
   // RLS: only members of the account's workspace see it.
-  const { data: account } = await supabase.from("accounts").select("id, handle").eq("id", id).maybeSingle();
+  const { data: account } = await supabase.from("accounts").select("id, handle, platform").eq("id", id).maybeSingle();
   if (!account) return { error: "Account not found" };
-  const { error } = await createAdminClient().rpc("disconnect_account", { p_account_id: id });
+  const admin = createAdminClient();
+  // TikTok: also withdraw the app's access on TikTok's side (best effort).
+  if (account.platform === "tiktok" && serverEnv.tiktokConfigured()) {
+    const { data: token } = await admin.rpc("get_account_token", { p_account_id: id });
+    if (token) await revokeTikTok(token as string);
+  }
+  const { error } = await admin.rpc("disconnect_account", { p_account_id: id });
   if (error) return { error: error.message };
   await supabase
     .from("audit_log")

@@ -156,12 +156,18 @@ export async function handleGenerateCaptions(
   for (const account of accounts) {
     if (done.has(account.id)) continue;
     const locale = account.locale;
-    let result = byLocale.get(locale);
+    // One caption per network and language: TikTok captions are rewritten from the English master.
+    const key = `${account.platform}:${locale}`;
+    let result = byLocale.get(key);
     if (!result) {
-      result = isMasterLocale(locale)
-        ? masterResult
-        : await writer.transcreate({ ...copyContext(brand, glossary, brief, locale), locale, master });
-      byLocale.set(locale, result);
+      if (account.platform === "tiktok") {
+        result = await writer.writeTikTok({ ...copyContext(brand, glossary, brief, locale), locale, master });
+      } else {
+        result = isMasterLocale(locale)
+          ? masterResult
+          : await writer.transcreate({ ...copyContext(brand, glossary, brief, locale), locale, master });
+      }
+      byLocale.set(key, result);
     }
 
     // 3. Auto-slot into the account's next free posting slot (candidates of one run share theirs).
@@ -225,7 +231,9 @@ export async function handleRegenerateVariant(
   const ctx = copyContext(brand, glossary, brief, variant.locale);
 
   let result: CopyResult;
-  if (isMasterLocale(variant.locale) || !brief.master) {
+  if (variant.platform === "tiktok" && brief.master) {
+    result = await writer.writeTikTok({ ...ctx, locale: variant.locale, master: brief.master, note, previous });
+  } else if (isMasterLocale(variant.locale) || !brief.master) {
     const images = await loadImages(db, brief);
     result = await writer.writeMaster({ ...ctx, images, note, previous });
   } else {

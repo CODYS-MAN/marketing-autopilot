@@ -1,6 +1,6 @@
 "use client";
-import { composeCaption, EDITABLE_STATUSES, IG_LIMITS, type Variant } from "@ma/core";
-import { useActionState, useState } from "react";
+import { captionLimits, composeCaption, EDITABLE_STATUSES, parseTikTokOptions, tiktokPostKind, type Variant } from "@ma/core";
+import { useActionState, useCallback, useState } from "react";
 import { Working } from "@/components/spinner";
 import { StatusBadge } from "@/components/status-badge";
 import { SubmitButton } from "@/components/submit-button";
@@ -15,6 +15,7 @@ import {
   saveVariant,
   unscheduleVariant,
 } from "../actions";
+import { TikTokPanel } from "./tiktok-panel";
 
 function Msg({ r }: { r: ActionResult }) {
   if (r.error) return <p className="text-xs text-red-600">{r.error}</p>;
@@ -86,8 +87,15 @@ export function VariantCard(props: {
   const [rejectR, reject] = useActionState<ActionResult, FormData>(rejectVariant, {});
   const [unschedR, unschedule] = useActionState<ActionResult, FormData>(unscheduleVariant, {});
 
+  const tiktok = v.platform === "tiktok";
+  const [ttIssues, setTtIssues] = useState<string[]>([]);
+  const onTtIssues = useCallback((i: string[]) => setTtIssues(i), []);
+  const limits = captionLimits(v.platform);
   const tags = hashtags.split(/[\s,]+/).filter(Boolean);
-  const length = [...composeCaption(caption, tags)].length;
+  const full = composeCaption(caption, tags);
+  const length = tiktok ? full.length : [...full].length;
+  const titleLength = (caption.trim().split(/\r?\n/)[0] ?? "").trim().length;
+  const photoTitle = tiktok && v.kind !== "reel";
   const busy = saving || approving || regening;
 
   return (
@@ -96,7 +104,7 @@ export function VariantCard(props: {
         <div>
           <div className="font-medium">@{props.handle}</div>
           <div className="text-xs text-zinc-500">
-            {v.locale} · {v.kind}
+            {tiktok ? "TikTok" : "Instagram"} · {v.locale} · {tiktok ? (v.kind === "reel" ? "video" : "photo post") : v.kind}
           </div>
         </div>
         <StatusBadge status={v.status} />
@@ -123,9 +131,13 @@ export function VariantCard(props: {
             onChange={(e) => setHashtags(e.target.value)}
             disabled={!editable}
           />
-          <div className={`text-xs ${length > IG_LIMITS.captionMaxChars || tags.length > IG_LIMITS.hashtagsMax ? "text-red-600" : "text-zinc-500"}`}>
-            {length}/{IG_LIMITS.captionMaxChars} chars · {tags.length}/{IG_LIMITS.hashtagsMax} hashtags
+          <div className={`text-xs ${length > limits.captionMaxChars || tags.length > limits.hashtagsMax || (photoTitle && titleLength > 90) ? "text-red-600" : "text-zinc-500"}`}>
+            {length}/{limits.captionMaxChars} chars · {tags.length}/{limits.hashtagsMax} hashtags
+            {photoTitle && ` · title (first line) ${titleLength}/90`}
           </div>
+          {tiktok && (
+            <TikTokPanel variantId={v.id} kind={tiktokPostKind(v.kind)} initial={parseTikTokOptions(v.platform_options)} editable={editable} onIssues={onTtIssues} />
+          )}
           <div>
             <label className="label text-xs">Slot ({props.timezone})</label>
             <input type="datetime-local" name="slot" className="input text-sm" defaultValue={props.slotInput} disabled={!editable} />
@@ -142,13 +154,19 @@ export function VariantCard(props: {
           {v.error && <p className="rounded bg-red-50 p-2 text-xs text-red-700">{v.error}</p>}
           {v.permalink && (
             <a href={v.permalink} target="_blank" rel="noreferrer" className="text-sm text-indigo-700 underline">
-              View on Instagram
+              View on {tiktok ? "TikTok" : "Instagram"}
             </a>
           )}
 
           {editable && (
             <div className="flex flex-wrap gap-2">
-              <SubmitButton className="btn-primary" formAction={approve} disabled={regening} pendingText="Approving…">
+              <SubmitButton
+                className="btn-primary"
+                formAction={approve}
+                disabled={regening || (tiktok && ttIssues.length > 0)}
+                title={tiktok && ttIssues.length ? ttIssues.join(" ") : undefined}
+                pendingText="Approving…"
+              >
                 {v.status === "failed" ? "Approve & retry" : "Approve"}
               </SubmitButton>
               <SubmitButton formAction={save} disabled={regening} pendingText="Saving…">
@@ -169,6 +187,7 @@ export function VariantCard(props: {
               Unschedule & edit
             </SubmitButton>
           )}
+          {tiktok && editable && ttIssues.length > 0 && <p className="text-xs text-zinc-500">To approve: {ttIssues[0]}</p>}
           <Msg r={approveR} />
           <Msg r={saveR} />
           <Msg r={rejectR} />

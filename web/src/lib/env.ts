@@ -22,4 +22,15 @@ export const serverEnv = {
   metaAppSecret: () => req("META_APP_SECRET"),
   metaLoginConfigId: () => req("META_LOGIN_CONFIG_ID"),
   igGraphVersion: () => process.env.IG_GRAPH_VERSION ?? "v27.0",
+  /** TikTok app (developers.tiktok.com → your app): Login Kit + Content Posting API. */
+  tiktokClientKey: () => req("TIKTOK_CLIENT_KEY"),
+  tiktokClientSecret: () => req("TIKTOK_CLIENT_SECRET"),
+  tiktokConfigured: () => !!process.env.TIKTOK_CLIENT_KEY && !!process.env.TIKTOK_CLIENT_SECRET,
+  /** "1" once the TikTok app passed TikTok's audit (until then only "Only me" posts). */
+  tiktokAudited: () => process.env.TIKTOK_AUDITED === "1",
+  /** Signs the /m/ media links TikTok pulls photos from (same value on the worker). */
+  mediaProxySecret: () => process.env.MEDIA_PROXY_SECRET ?? "",
+  /** TikTok's URL-prefix verification file, served at /m/<name>. */
+  tiktokVerifyFile: () => process.env.TIKTOK_VERIFY_FILE ?? "",
+  tiktokVerifyContent: () => process.env.TIKTOK_VERIFY_CONTENT ?? "",
 };

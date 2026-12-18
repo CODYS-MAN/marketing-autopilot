@@ -18,6 +18,17 @@ const EnvSchema = z.object({
   SLOT_MIN_GAP_MINUTES: z.coerce.number().int().positive().default(60),
   /** Set to "1" to run the full flow without calling Instagram (logs instead). */
   IG_DRY_RUN: z.enum(["0", "1"]).default("0"),
+  /** TikTok app (developers.tiktok.com): Login Kit + Content Posting API. */
+  TIKTOK_CLIENT_KEY: z.string().optional(),
+  TIKTOK_CLIENT_SECRET: z.string().optional(),
+  /** "1" once the TikTok app passed TikTok's audit; until then posts can only be "Only me". */
+  TIKTOK_AUDITED: z.enum(["0", "1"]).default("0"),
+  /** "1" runs the TikTok flow without calling TikTok (logs instead). */
+  TIKTOK_DRY_RUN: z.enum(["0", "1"]).default("0"),
+  /** The dashboard's verified media prefix TikTok pulls photos from, e.g. https://app.example.com/m */
+  MEDIA_PROXY_BASE_URL: z.string().url().optional(),
+  /** Shared with the dashboard: signs the /m/ links. */
+  MEDIA_PROXY_SECRET: z.string().optional(),
   /** Chrome/Chromium used to render carousel slides. Default: the installed Google Chrome. */
   CHROME_PATH: z.string().optional(),
   /** "0" skips the second template pass (Claude compares its rendered template with the reference). */

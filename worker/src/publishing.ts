@@ -1,8 +1,20 @@
-import type { Account, Variant } from "@ma/core";
+import { type Account, parseTikTokOptions, type Variant } from "@ma/core";
+import { mediaProxyUrl } from "@ma/core/media-token";
 import { audit, type Db } from "./db";
 import type { IgGraph } from "./ig/graph";
 import { publishToInstagram, type PublishOutcome } from "./ig/publisher";
 import { log } from "./log";
+import type { TikTokApi } from "./tiktok/api";
+import { publishToTikTok } from "./tiktok/publisher";
+import { TikTokAuthError, tiktokAccessToken } from "./tiktok/tokens";
+
+export interface TikTokPublishConfig {
+  api: TikTokApi | null;
+  audited: boolean;
+  dryRun: boolean;
+  proxyBaseUrl?: string;
+  proxySecret?: string;
+}
 
 export interface PublishHandlerDeps {
   db: Db;
@@ -10,6 +22,7 @@ export interface PublishHandlerDeps {
   mediaUrlTtlSeconds: number;
   dryRun: boolean;
   sleep(ms: number): Promise<void>;
+  tiktok?: TikTokPublishConfig;
 }
 
 /** What the job loop should do with the publish job afterwards. */
@@ -55,8 +68,10 @@ export async function handlePublishVariant(
   let outcome: PublishOutcome;
   if (!account || account.status === "disconnected") {
     outcome = { type: "failed", reason: "Account is disconnected" };
+  } else if (account.platform === "tiktok") {
+    outcome = await publishTikTokVariant(deps, variant, account);
   } else if (account.platform !== "instagram") {
-    outcome = { type: "failed", reason: `Publishing to ${account.platform} arrives in P2` };
+    outcome = { type: "failed", reason: `Publishing to ${account.platform} isn't supported` };
   } else {
     const { data: token, error: tokErr } = await db.rpc("get_account_token", { p_account_id: account.id });
     if (tokErr) throw new Error(`read token: ${tokErr.message}`);
@@ -96,6 +111,56 @@ export async function handlePublishVariant(
   }
 
   return applyOutcome(db, variant, account, outcome, ctx);
+}
+
+/** TikTok side of the publish job: fresh token, then the Direct Post flow. */
+async function publishTikTokVariant(deps: PublishHandlerDeps, variant: Variant, account: Account): Promise<PublishOutcome> {
+  const tt = deps.tiktok;
+  if (!tt?.api) return { type: "failed", reason: "TikTok isn't set up on the worker (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET)." };
+  const kind = variant.kind === "reel" ? "video" : "photo";
+  if (kind === "photo" && (!tt.proxyBaseUrl || !tt.proxySecret)) {
+    return { type: "failed", reason: "TikTok photo posts need MEDIA_PROXY_BASE_URL and MEDIA_PROXY_SECRET on the worker." };
+  }
+  if (tt.dryRun) {
+    log.info("TIKTOK_DRY_RUN: would publish", { variant: variant.id, kind: variant.kind, account: account.handle, options: variant.platform_options });
+    return { type: "published", mediaId: `dry-run-${variant.id}`, permalink: null };
+  }
+  let token: string;
+  try {
+    token = await tiktokAccessToken(deps.db, tt.api, account);
+  } catch (e) {
+    if (e instanceof TikTokAuthError) return { type: "failed", reason: e.message, needsReauth: true };
+    return { type: "retry", reason: (e as Error).message };
+  }
+  return publishToTikTok(
+    {
+      variantId: variant.id,
+      kind: variant.kind,
+      caption: variant.caption,
+      hashtags: variant.hashtags,
+      media: variant.media,
+      handle: account.handle,
+      token,
+      options: parseTikTokOptions(variant.platform_options),
+      publishId: variant.remote_container_id,
+      audited: tt.audited,
+    },
+    {
+      api: tt.api,
+      sleep: deps.sleep,
+      // TikTok pulls within an hour; two hours leaves room for a slow start.
+      photoUrl: (path) => mediaProxyUrl(tt.proxyBaseUrl!, path, new Date(Date.now() + 2 * 3_600_000), tt.proxySecret!),
+      download: async (path) => {
+        const { data, error } = await deps.db.storage.from("media").download(path);
+        if (error || !data) throw new Error(`download ${path}: ${error?.message ?? "no data"}`);
+        return { bytes: new Uint8Array(await data.arrayBuffer()), mime: data.type };
+      },
+      savePublishId: async (variantId, publishId) => {
+        const { error } = await deps.db.from("variants").update({ remote_container_id: publishId }).eq("id", variantId);
+        if (error) throw new Error(`save TikTok publish id: ${error.message}`);
+      },
+    },
+  );
 }
 
 async function applyOutcome(

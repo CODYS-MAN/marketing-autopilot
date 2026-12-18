@@ -135,7 +135,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
         <div>
           <h1 className="text-lg font-semibold">Stats</h1>
           <p className="text-sm text-zinc-500">
-            Instagram numbers for posts published through the tool, read every 6 hours.{" "}
+            Instagram and TikTok numbers for posts published through the tool, read every 6 hours.{" "}
             {(syncing ?? 0) > 0 ? (
               <Working>Reading the latest numbers…</Working>
             ) : lastSync ? (
@@ -268,7 +268,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
                     <td className="px-4 py-2 text-right">
                       {p.permalink && (
                         <a href={p.permalink} target="_blank" rel="noreferrer" className="text-xs text-indigo-700 underline">
-                          Instagram ↗
+                          {p.permalink.includes("tiktok.com") ? "TikTok" : "Instagram"} ↗
                         </a>
                       )}
                     </td>

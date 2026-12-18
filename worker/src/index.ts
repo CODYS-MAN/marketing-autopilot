@@ -13,6 +13,9 @@ import { handlePublishVariant } from "./publishing";
 import { ChromeSlideRenderer } from "./render/renderer";
 import { handleSyncAccountStats, handleSyncPostStats } from "./stats";
 import { handleRefreshIgTokens } from "./tokens";
+import { httpTikTokApi } from "./tiktok/api";
+import { handleSyncTikTokStats } from "./tiktok/stats";
+import { handleRefreshTikTokTokens } from "./tiktok/tokens";
 import { handleUgcDraftOffers, handleUgcMailSync, type UgcDeps } from "./ugc/handlers";
 import { realMailClient } from "./ugc/mail";
 
@@ -20,6 +23,8 @@ const env = loadEnv();
 const db = createDb(env);
 const graph = new HttpIgGraph(env.IG_GRAPH_VERSION);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const tiktokApi =
+  env.TIKTOK_CLIENT_KEY && env.TIKTOK_CLIENT_SECRET ? httpTikTokApi({ clientKey: env.TIKTOK_CLIENT_KEY, clientSecret: env.TIKTOK_CLIENT_SECRET }) : null;
 
 let writer: Copywriter | null = null;
 let structured: StructuredStream | null = null;
@@ -71,7 +76,20 @@ await runLoop(db, {
     regenerate_variant: (job) => handleRegenerateVariant(db, getWriter(), job.payload as JobPayloads["regenerate_variant"]),
     publish_variant: (job, ctx) =>
       handlePublishVariant(
-        { db, graph, sleep, mediaUrlTtlSeconds: env.MEDIA_URL_TTL_SECONDS, dryRun: env.IG_DRY_RUN === "1" },
+        {
+          db,
+          graph,
+          sleep,
+          mediaUrlTtlSeconds: env.MEDIA_URL_TTL_SECONDS,
+          dryRun: env.IG_DRY_RUN === "1",
+          tiktok: {
+            api: tiktokApi,
+            audited: env.TIKTOK_AUDITED === "1",
+            dryRun: env.TIKTOK_DRY_RUN === "1",
+            proxyBaseUrl: env.MEDIA_PROXY_BASE_URL,
+            proxySecret: env.MEDIA_PROXY_SECRET,
+          },
+        },
         job.payload as JobPayloads["publish_variant"],
         ctx,
       ),
@@ -87,11 +105,16 @@ await runLoop(db, {
     },
     ugc_draft_offers: (job) => handleUgcDraftOffers(ugcDeps, job.payload as JobPayloads["ugc_draft_offers"]),
     ugc_mail_sync: () => handleUgcMailSync(ugcDeps),
+    refresh_tiktok_tokens: async () => {
+      if (!tiktokApi) return;
+      log.info("TikTok tokens checked", await handleRefreshTikTokTokens(db, tiktokApi));
+    },
     sync_post_stats: async () => {
       const r = await handleSyncPostStats(db, graph);
       log.info("post stats synced", { ...r });
       const a = await handleSyncAccountStats(db, graph);
       log.info("account stats synced", { ...a });
+      if (tiktokApi) log.info("TikTok stats synced", await handleSyncTikTokStats(db, tiktokApi));
     },
   },
 });

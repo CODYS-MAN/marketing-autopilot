@@ -7,6 +7,18 @@ export const IG_LIMITS = {
   hashtagMaxChars: 100,
 } as const;
 
+/** TikTok caption limits (video caption; photo posts also have a 90-character title). */
+export const TIKTOK_CAPTION_LIMITS = {
+  captionMaxChars: 2200,
+  hashtagsMax: 30,
+  hashtagMaxChars: 100,
+} as const;
+const TIKTOK_PHOTO_TITLE_MAX = 90;
+
+export function captionLimits(platform: "instagram" | "tiktok" = "instagram") {
+  return platform === "tiktok" ? TIKTOK_CAPTION_LIMITS : IG_LIMITS;
+}
+
 /**
  * Shape Claude must return (passed to the API as structured-output JSON schema).
  * Keep this free of length/regex constraints — limits are checked in
@@ -33,6 +45,10 @@ export interface GlossaryTerm {
 }
 
 export interface CaptionRules {
+  /** Which network's limits apply (default Instagram). */
+  platform?: "instagram" | "tiktok";
+  /** TikTok photo posts: the caption's first line becomes a title of at most 90 characters. */
+  tiktokPhoto?: boolean;
   bannedClaims: string[];
   /** Glossary entries that apply to the target locale (plus locale-agnostic ones). */
   glossary: GlossaryTerm[];
@@ -44,6 +60,7 @@ export interface CaptionIssue {
   code:
     | "empty_caption"
     | "caption_too_long"
+    | "title_too_long"
     | "too_many_hashtags"
     | "invalid_hashtag"
     | "duplicate_hashtag"
@@ -89,32 +106,46 @@ export function validateCaption(output: Pick<CaptionOutput, "caption" | "hashtag
   const tags = normalizeHashtags(output.hashtags);
   const full = composeCaption(output.caption, tags);
 
+  const limits = captionLimits(rules.platform);
+  const network = rules.platform === "tiktok" ? "TikTok" : "Instagram";
+  // TikTok counts UTF-16 code units; Instagram counts characters.
+  const length = rules.platform === "tiktok" ? full.length : [...full].length;
+
   if (!output.caption.trim()) {
     issues.push({ code: "empty_caption", message: "Caption is empty." });
   }
-  if ([...full].length > IG_LIMITS.captionMaxChars) {
+  if (length > limits.captionMaxChars) {
     issues.push({
       code: "caption_too_long",
-      message: `Caption plus hashtags is ${[...full].length} characters; Instagram allows ${IG_LIMITS.captionMaxChars}.`,
+      message: `Caption plus hashtags is ${length} characters; ${network} allows ${limits.captionMaxChars}.`,
     });
   }
-  if (tags.length > IG_LIMITS.hashtagsMax) {
+  if (rules.platform === "tiktok" && rules.tiktokPhoto) {
+    const first = output.caption.trim().split(/\r?\n/)[0]?.trim() ?? "";
+    if (first.length > TIKTOK_PHOTO_TITLE_MAX) {
+      issues.push({
+        code: "title_too_long",
+        message: `The first line is the TikTok photo title and has ${first.length} characters; keep it to ${TIKTOK_PHOTO_TITLE_MAX}.`,
+      });
+    }
+  }
+  if (tags.length > limits.hashtagsMax) {
     issues.push({
       code: "too_many_hashtags",
-      message: `${tags.length} hashtags; Instagram allows ${IG_LIMITS.hashtagsMax}.`,
+      message: `${tags.length} hashtags; ${network} allows ${limits.hashtagsMax}.`,
     });
   }
-  // Hashtags inside the body also count toward the IG limit.
+  // Hashtags inside the body also count toward the limit.
   const inlineTags = output.caption.match(/#[\p{L}\p{N}_]+/gu) ?? [];
-  if (tags.length + inlineTags.length > IG_LIMITS.hashtagsMax && tags.length <= IG_LIMITS.hashtagsMax) {
+  if (tags.length + inlineTags.length > limits.hashtagsMax && tags.length <= limits.hashtagsMax) {
     issues.push({
       code: "too_many_hashtags",
-      message: `${tags.length + inlineTags.length} hashtags including ones in the caption body; Instagram allows ${IG_LIMITS.hashtagsMax}.`,
+      message: `${tags.length + inlineTags.length} hashtags including ones in the caption body; ${network} allows ${limits.hashtagsMax}.`,
     });
   }
   const seen = new Set<string>();
   for (const t of tags) {
-    if (!HASHTAG_RE.test(t) || [...t].length > IG_LIMITS.hashtagMaxChars) {
+    if (!HASHTAG_RE.test(t) || [...t].length > limits.hashtagMaxChars) {
       issues.push({ code: "invalid_hashtag", message: `Hashtag "#${t}" may only contain letters, digits and underscores.` });
     }
     const key = t.toLocaleLowerCase();

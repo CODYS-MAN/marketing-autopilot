@@ -47,6 +47,9 @@ export interface Account {
   token_secret_id: string | null;
   token_expires_at: string | null;
   token_refreshed_at: string | null;
+  /** TikTok: the rotating refresh token's expiry (the token itself is in Vault). */
+  refresh_expires_at?: string | null;
+  display_name?: string | null;
   status: AccountStatus;
   last_error: string | null;
   created_at: string;
@@ -160,6 +163,8 @@ export interface Variant {
   error: string | null;
   warnings: string[];
   regen_note: string | null;
+  /** TikTok: the post settings a person chose (see TikTokPostOptions). Empty for Instagram. */
+  platform_options: Record<string, unknown>;
   publish_attempts: number;
   published_at: string | null;
   created_at: string;
@@ -176,7 +181,8 @@ export type JobType =
   | "run_playbooks"
   | "sync_post_stats"
   | "ugc_draft_offers"
-  | "ugc_mail_sync";
+  | "ugc_mail_sync"
+  | "refresh_tiktok_tokens";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -197,6 +203,8 @@ export interface JobPayloads {
   ugc_draft_offers: { brand_id: string };
   /** For every brand with a mailbox: read replies, then send approved offers and due follow-ups. */
   ugc_mail_sync: Record<string, never>;
+  /** Refreshes TikTok tokens before their 180-day refresh token runs out. */
+  refresh_tiktok_tokens: Record<string, never>;
 }
 
 export interface Job<T extends JobType = JobType> {

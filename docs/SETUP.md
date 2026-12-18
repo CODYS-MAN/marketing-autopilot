@@ -61,3 +61,40 @@ Copy `.env.example` to `.env` at the repo root; every variable is documented the
 - [ ] Worker running (logs show `worker started`).
 - [ ] Upload one image to one account with `IG_DRY_RUN=1`, approve it, and watch it go `scheduled → published (dry run)`.
 - [ ] Set `IG_DRY_RUN=0` and do a real post to a test account.
+- [ ] TikTok (optional): see section 7.
+
+## 7. TikTok (optional)
+
+Marketing Autopilot posts carousels to TikTok as **photo posts** (up to 35 images) and reels as **videos**, through TikTok's Content Posting API (Direct Post). Each TikTok post has its own settings in the review queue (who can see it, comments/duet/stitch, commercial-content disclosure, consent). TikTok requires these before it approves the app.
+
+1. **Create the app.** Go to [developers.tiktok.com](https://developers.tiktok.com) → Manage apps → Connect an app. Fill in the app name, icon, category, description, Terms of Service URL (`https://flashblock.app/terms`), Privacy Policy URL (`https://flashblock.app/privacy`) and platform **Web** (website URL = your dashboard).
+2. **Add products:**
+   - **Login Kit.** Redirect URI: `https://<dashboard>/api/tiktok/callback` (for local tests also `http://localhost:3000/api/tiktok/callback`, if TikTok accepts it in Sandbox).
+   - **Content Posting API.** Turn on **Direct Post**.
+3. **Scopes:** `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.publish`, `video.list`.
+4. **Verify the media URL prefix (needed for photo posts).** TikTok only pulls photos from a verified domain or URL prefix.
+   - In the app → Content Posting API → URL properties → add the URL prefix `https://<dashboard>/m/`.
+   - TikTok gives you a verification file name and its content. Set them as `TIKTOK_VERIFY_FILE` and `TIKTOK_VERIFY_CONTENT` on Netlify, redeploy, then click Verify. The dashboard serves the file at `/m/<name>`.
+5. **Secrets.** Generate one shared secret with `openssl rand -hex 32`.
+   - **Netlify (dashboard):** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `MEDIA_PROXY_SECRET`, `TIKTOK_VERIFY_FILE`, `TIKTOK_VERIFY_CONTENT`, `TIKTOK_AUDITED=0`.
+   - **Fly (worker):**
+     ```bash
+     fly secrets set TIKTOK_CLIENT_KEY=… TIKTOK_CLIENT_SECRET=… MEDIA_PROXY_SECRET=… MEDIA_PROXY_BASE_URL=https://<dashboard>/m TIKTOK_AUDITED=0
+     ```
+6. **Test in Sandbox.**
+   - Add your TikTok account as a target user of the Sandbox app.
+   - Set the TikTok account to **private**: unaudited apps can only post "Only me" from private accounts, at most 5 accounts per 24 hours.
+   - Connect it on the Accounts page, upload a test image, pick "Only me" and approve.
+   - For a dry run first, set `TIKTOK_DRY_RUN=1` on the worker.
+7. **Apply for the audit** (app → Submit for review). TikTok wants a screen recording of the whole flow:
+   - connecting the account;
+   - the review card's "Post to TikTok" panel (nickname, privacy choice, interactions, commercial disclosure, consent line);
+   - approving;
+   - the post appearing on TikTok.
+
+   After approval, set `TIKTOK_AUDITED=1` on both Netlify and Fly. From then on posts can be public.
+
+Notes:
+- TikTok logins renew automatically: access tokens last 2 hours, and the worker refreshes them. The 180-day refresh token is renewed by a daily job, so an account stays connected as long as it's in use.
+- TikTok allows about 15 Direct Posts per account per day. When the limit is hit, the post waits and tries again the next day.
+- Stats (views, likes, comments, shares, followers) are read with the Instagram stats every 6 hours.
