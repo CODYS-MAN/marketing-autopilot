@@ -184,7 +184,10 @@ export type JobType =
   | "sync_post_stats"
   | "ugc_draft_offers"
   | "ugc_mail_sync"
-  | "refresh_tiktok_tokens";
+  | "refresh_tiktok_tokens"
+  | "blog_find_topics"
+  | "blog_write_article"
+  | "run_blog";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -207,6 +210,12 @@ export interface JobPayloads {
   ugc_mail_sync: Record<string, never>;
   /** Refreshes TikTok tokens before their 180-day refresh token runs out. */
   refresh_tiktok_tokens: Record<string, never>;
+  /** Researches what people search for and adds topic ideas; then_write also starts the best one. */
+  blog_find_topics: { brand_id: string; then_write?: boolean };
+  /** Researches, writes and checks one article in status "writing" (one step per run). */
+  blog_write_article: { article_id: string };
+  /** Starts the scheduled article for every blog that is due. */
+  run_blog: Record<string, never>;
 }
 
 export interface Job<T extends JobType = JobType> {

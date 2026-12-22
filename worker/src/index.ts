@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { JobPayloads } from "@ma/core";
-import { anthropicStructuredStream, type StructuredStream } from "./claude";
+import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
+import { anthropicStructuredStream, anthropicWebResearch, type StructuredStream, type WebResearch } from "./claude";
 import { anthropicStructuredCall, Copywriter, ModelRefusalError } from "./copywriter";
 import { createDb } from "./db";
 import { loadEnv } from "./env";
@@ -41,6 +42,17 @@ const playbookDeps: PlaybookDeps = {
   refine: env.PLAYBOOK_REFINE === "1",
 };
 const ugcDeps: UgcDeps = { db, claude: playbookDeps.claude, model: env.CLAUDE_LOCALIZE_MODEL, mail: realMailClient };
+let webResearch: WebResearch | null = null;
+const blogDeps: BlogDeps = {
+  db,
+  claude: playbookDeps.claude,
+  research: () => {
+    if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
+    webResearch ??= anthropicWebResearch(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }));
+    return webResearch;
+  },
+  model: env.CLAUDE_MASTER_MODEL,
+};
 function getWriter(): Copywriter {
   if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
   writer ??= new Copywriter(anthropicStructuredCall(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY })), {
@@ -66,6 +78,7 @@ await runLoop(db, {
   onGiveUp: async (job, message) => {
     await markGenerationFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markPlaybookJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
     generate_captions: (job) =>
@@ -105,6 +118,12 @@ await runLoop(db, {
     },
     ugc_draft_offers: (job) => handleUgcDraftOffers(ugcDeps, job.payload as JobPayloads["ugc_draft_offers"]),
     ugc_mail_sync: () => handleUgcMailSync(ugcDeps),
+    blog_find_topics: (job) => handleBlogFindTopics(blogDeps, job.payload as JobPayloads["blog_find_topics"]),
+    blog_write_article: (job) => handleBlogWriteArticle(blogDeps, job.payload as JobPayloads["blog_write_article"]),
+    run_blog: async () => {
+      const r = await handleRunBlog(blogDeps);
+      if (r.started || r.skipped) log.info("blog runs", r);
+    },
     refresh_tiktok_tokens: async () => {
       if (!tiktokApi) return;
       log.info("TikTok tokens checked", await handleRefreshTikTokTokens(db, tiktokApi));
