@@ -8,6 +8,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Every dashboard page is per-user and dynamic; Cache Components buys nothing here.
   transpilePackages: ["@ma/core"],
+  // Next's own redirect for /path/ names the dashboard's address, which would show up for a visitor
+  // of a website that rewrites its /blog here. The pages name their canonical address instead.
+  skipTrailingSlashRedirect: true,
   turbopack: {
     rules: {
       "*.css": {

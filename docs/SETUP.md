@@ -109,3 +109,24 @@ Notes:
 - TikTok logins renew automatically: access tokens last 2 hours, and the worker refreshes them. The 180-day refresh token is renewed by a daily job, so an account stays connected as long as it's in use.
 - TikTok allows about 15 Direct Posts per account per day. When the limit is hit, the post waits and tries again the next day.
 - Stats (views, likes, comments, shares, followers) are read with the Instagram stats every 6 hours.
+
+## 8. Blog (optional)
+
+1. **Brand kit**: fill in the App Store link (the articles' download button) and keep the product facts current. Claude states nothing about the product that isn't there.
+2. **Blog → Settings**: the website (`flashblock.app`), the author shown, the line about the app, what to write about, and the schedule.
+3. **The website** needs three rewrites to the dashboard. On Netlify, in the website's `netlify.toml`:
+
+   ```toml
+   [[redirects]]
+     from = "/blog"
+     to = "https://<dashboard>/sites/<website>/blog"
+     status = 200
+     force = true
+   ```
+
+   and the same for `/blog/*` → `/sites/<website>/blog/:splat` and `/sitemap.xml` → `/sites/<website>/sitemap`. Add a `robots.txt` that allows crawlers and names the sitemap. The dashboard's own `robots.txt` keeps the dashboard out of search engines.
+4. **Google Search Console** and **Bing Webmaster Tools**: add the website and submit `https://<website>/sitemap.xml`.
+
+Web search must be allowed for the Claude API organization (Claude Console → Settings → Capabilities). It costs $10 per 1,000 searches on top of the tokens; an article uses up to 10 searches and a topic search up to 12.
+
+A published change shows on the website within about 5 minutes, because Netlify keeps a copy for that long.

@@ -30,7 +30,8 @@ export function SubmitButton({ children, pendingText, className = "btn", disable
       : // Submitted some other way (no button in the data): the form's only button spins.
         submitter === id || submitter == null);
   return (
-    <button {...rest} type="submit" name={SUBMITTER} value={id} disabled={disabled || pending} aria-busy={mine || undefined} className={className}>
+    // A button with its own `formAction` gets its name and value from React; setting them too breaks hydration.
+    <button {...rest} type="submit" {...(rest.formAction === undefined && { name: SUBMITTER, value: id })} disabled={disabled || pending} aria-busy={mine || undefined} className={className}>
       {mine && <Spinner />}
       {mine && pendingText ? pendingText : children}
     </button>

@@ -49,6 +49,17 @@ A post can also go out with **Send as draft** (`platform_options.mode = "draft"`
 
 The settings are checked against TikTok's live creator info when approving and again before posting. The publish id is saved, so a retry polls instead of posting twice. Access tokens (2 h) are refreshed as needed, and the 180-day refresh tokens by a daily job (`refresh_tiktok_tokens`). Stats come from `/v2/video/query/` with the 6-hourly sync. Until the TikTok app passes TikTok's audit (`TIKTOK_AUDITED=0`), posts are "Only me". Setup: [docs/SETUP.md § 7](docs/SETUP.md).
 
+## Blog
+
+The **Blog** page is a content factory for the product's website. It writes one article per scheduled day and publishes nothing by itself.
+
+1. **Topics** (`blog_find_topics`): Claude searches the web for what people ask and compare, and saves ranked ideas. Near-duplicates of existing or dismissed topics are dropped. You can add your own topic, with your own numbers or experience.
+2. **Article** (`blog_write_article`): research with web search, then writing, then a second pass that checks every claim against the research and the brand kit. Links the research never returned are removed. The steps run as separate jobs, so due social posts aren't held up.
+3. **Approval**: a person reads, edits and publishes. The `blog_articles_guard` trigger refuses publishing to anyone but a signed-in member, the worker included.
+4. **Public pages**: `/sites/<website>/blog`, `…/blog/<slug>` and `…/sitemap` are plain HTML (and XML) built in `packages/core/src/blog-page.ts`. They read through the `blog_public_articles` database function, which only returns published articles. The website rewrites its own `/blog` and `/sitemap.xml` to them.
+
+`run_blog` runs every 15 minutes and starts the article when it's due. It skips the day while 3 articles wait for approval, and looks for new topics when fewer than 4 ideas are left. Setup: [docs/SETUP.md § 8](docs/SETUP.md).
+
 ## UGC outreach
 
 The **UGC** page finds creators, sends them paid offers and tracks the replies. Details: [docs/ugc/FIND-CREATORS-PROMPT.md](docs/ugc/FIND-CREATORS-PROMPT.md).

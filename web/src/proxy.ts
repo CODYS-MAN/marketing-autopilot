@@ -2,7 +2,8 @@ import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
 // /m/: signed media links TikTok pulls photos from (no session; the link itself is the key).
-const PUBLIC_PATHS = ["/login", "/auth/", "/m/"];
+// /sites/: published blog articles, which the website shows under its own address.
+const PUBLIC_PATHS = ["/login", "/auth/", "/m/", "/sites/"];
 
 /** Refreshes the Supabase session cookie and sends signed-out users to /login. */
 export async function proxy(request: NextRequest) {
@@ -34,6 +35,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
+  // robots.txt: keeps the dashboard itself out of search engines.
   // tiktok<code>.txt: TikTok's site-verification files in public/, which must load without signing in.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|tiktok[A-Za-z0-9]+\\.txt$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt$|tiktok[A-Za-z0-9]+\\.txt$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
 };
