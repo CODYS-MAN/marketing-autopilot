@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
       entity_id: accountId,
       data: { handle: profile.username, platform: "tiktok", missing_scopes: missing },
     });
-    const warn = missing.length ? `&warning=${encodeURIComponent(`TikTok didn't grant: ${missing.join(", ")}. Stats may be missing.`)}` : "";
+    const warn = missing.length ? `&warning=${encodeURIComponent(`TikTok didn't grant: ${missing.join(", ")}. ${missing.includes("video.upload") ? "Sending drafts won't work. " : ""}${missing.some((s) => s !== "video.upload") ? "Stats may be missing." : ""}`.trim())}` : "";
     return back(`connected=${encodeURIComponent(profile.username)}${warn}`);
   } catch (e) {
     return back(`error=${encodeURIComponent((e as Error).message)}`);

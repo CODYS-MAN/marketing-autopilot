@@ -1,4 +1,4 @@
-import { type Account, parseTikTokOptions, type Variant } from "@ma/core";
+import { type Account, nextDraftCheck, parseTikTokOptions, tiktokPermalink, tiktokPostKind, type Variant } from "@ma/core";
 import { mediaProxyUrl } from "@ma/core/media-token";
 import { audit, type Db } from "./db";
 import type { IgGraph } from "./ig/graph";
@@ -41,6 +41,11 @@ export async function handlePublishVariant(
   const { data: variant, error } = await db.from("variants").select("*").eq("id", payload.variant_id).maybeSingle<Variant>();
   if (error) throw new Error(`load variant: ${error.message}`);
   if (!variant) return { type: "done" };
+
+  // A TikTok draft that is already in the creator's inbox: only ask TikTok what became of it.
+  if (variant.draft_sent_at && variant.remote_container_id && (variant.status === "publishing" || (variant.status === "published" && !variant.remote_id))) {
+    return followUpDraft(deps, variant, now);
+  }
 
   // Approval gate: only variants a human approved (→ scheduled) are published.
   if (variant.status !== "scheduled" && variant.status !== "publishing") {
@@ -110,7 +115,7 @@ export async function handlePublishVariant(
     }
   }
 
-  return applyOutcome(db, variant, account, outcome, ctx);
+  return applyOutcome(db, variant, account, outcome, ctx, now);
 }
 
 /** TikTok side of the publish job: fresh token, then the Direct Post flow. */
@@ -163,13 +168,77 @@ async function publishTikTokVariant(deps: PublishHandlerDeps, variant: Variant, 
   );
 }
 
+/**
+ * A sent draft: has the person posted it in the TikTok app? Problems reaching TikTok never change
+ * the post (it may well be live already); it is just asked again later.
+ */
+async function followUpDraft(deps: PublishHandlerDeps, variant: Variant, now: Date): Promise<PublishJobResult> {
+  const { db } = deps;
+  const next = nextDraftCheck(new Date(variant.draft_sent_at!), now);
+  if (!next) return { type: "done" };
+  const later: PublishJobResult = { type: "reschedule", runAt: next };
+  const api = deps.tiktok?.api;
+  const { data: account } = await db.from("accounts").select("*").eq("id", variant.account_id).maybeSingle<Account>();
+  if (!api || !account || account.status === "disconnected") return later;
+
+  let s;
+  try {
+    s = await api.status(await tiktokAccessToken(db, api, account), variant.remote_container_id!);
+  } catch (e) {
+    log.warn("couldn't check TikTok draft", { variant: variant.id, error: (e as Error).message });
+    return later;
+  }
+  if (s.status === "PUBLISH_COMPLETE") {
+    // TikTok gives the post id only for public posts, and only after its own checks.
+    const id = s.post_ids[0] ?? null;
+    if (variant.status === "publishing" || id) {
+      const { error } = await db
+        .from("variants")
+        .update({
+          status: "published",
+          published_at: variant.published_at ?? now.toISOString(),
+          remote_id: id,
+          permalink: id ? tiktokPermalink(account.handle, tiktokPostKind(variant.kind), id) : null,
+          error: null,
+        })
+        .eq("id", variant.id)
+        .eq("status", variant.status);
+      if (error) throw new Error(`save posted draft: ${error.message}`);
+      if (variant.status === "publishing") {
+        await audit(db, { owner_id: variant.owner_id, action: "variant_published", entity: "variant", entity_id: variant.id, data: { remote_id: id, from_draft: true } });
+      }
+    }
+    return id ? { type: "done" } : later;
+  }
+  if (s.status === "FAILED" && variant.status === "publishing") {
+    const reason = `The TikTok draft wasn't posted (${s.fail_reason ?? "unknown reason"}). Approve it again to send a new draft.`;
+    const { error } = await db
+      .from("variants")
+      .update({ status: "failed", error: reason, remote_container_id: null, draft_sent_at: null })
+      .eq("id", variant.id)
+      .eq("status", "publishing");
+    if (error) throw new Error(`save failed draft: ${error.message}`);
+    await audit(db, { owner_id: variant.owner_id, action: "variant_publish_failed", entity: "variant", entity_id: variant.id, data: { reason } });
+    return { type: "done" };
+  }
+  return later;
+}
+
 async function applyOutcome(
   db: Db,
   variant: Variant,
   account: Account | null,
   outcome: PublishOutcome,
   ctx: { attempt: number; maxAttempts: number },
+  now: Date,
 ): Promise<PublishJobResult> {
+  if (outcome.type === "inbox") {
+    // Not published: a person still has to post it. Stays `publishing`, shown as "in TikTok inbox".
+    const { error } = await db.from("variants").update({ draft_sent_at: now.toISOString(), error: null }).eq("id", variant.id);
+    if (error) throw new Error(`save sent draft: ${error.message}`);
+    await audit(db, { owner_id: variant.owner_id, action: "variant_draft_sent", entity: "variant", entity_id: variant.id, data: {} });
+    return { type: "reschedule", runAt: nextDraftCheck(now, now)! };
+  }
   if (outcome.type === "published") {
     await db
       .from("variants")

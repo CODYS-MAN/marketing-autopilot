@@ -11,7 +11,7 @@ import { createAdminClient } from "./supabase/server";
 
 // TIKTOK_API_BASE only for local tests against a fake TikTok server.
 const API = process.env.TIKTOK_API_BASE ?? "https://open.tiktokapis.com/v2";
-export const TIKTOK_SCOPES = ["user.info.basic", "user.info.profile", "user.info.stats", "video.publish", "video.list"];
+export const TIKTOK_SCOPES = ["user.info.basic", "user.info.profile", "user.info.stats", "video.publish", "video.upload", "video.list"];
 
 export function redirectUri(): string {
   return `${serverEnv.appUrl()}/api/tiktok/callback`;

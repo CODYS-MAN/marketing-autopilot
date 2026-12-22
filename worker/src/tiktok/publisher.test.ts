@@ -30,6 +30,16 @@ function fake(statuses: TikTokStatus[]) {
       videoInit = { post, upload };
       return { publish_id: "p_video", upload_url: "https://upload.example/x" };
     },
+    initPhotoDraft: async (_t, text, photos) => {
+      calls.push("initPhotoDraft");
+      photoBody = { text, photos };
+      return { publish_id: "d_photo" };
+    },
+    initVideoDraft: async (_t, upload) => {
+      calls.push("initVideoDraft");
+      videoInit = { upload };
+      return { publish_id: "d_video", upload_url: "https://upload.example/d" };
+    },
     uploadChunk: async (_u, bytes, r) => {
       chunks.push(`${r.first}-${r.last}/${r.total}:${bytes.byteLength}`);
     },
@@ -143,6 +153,53 @@ describe("publishToTikTok", () => {
       throw new TikTokApiError("bad token", "access_token_invalid", 401);
     };
     expect(await publishToTikTok(input(), f.deps)).toMatchObject({ type: "failed", needsReauth: true });
+  });
+});
+
+describe("publishToTikTok: send as draft", () => {
+  const draft = { ...EMPTY_TIKTOK_OPTIONS, mode: "draft" as const };
+
+  it("sends a carousel to the inbox with its text, without settings or a creator check", async () => {
+    const f = fake([{ status: "PROCESSING_DOWNLOAD", post_ids: [] }, { status: "SEND_TO_USER_INBOX", post_ids: [] }]);
+    expect(await publishToTikTok(input({ options: draft, audited: false }), f.deps)).toEqual({ type: "inbox" });
+    expect(f.calls).toEqual(["initPhotoDraft", "status", "status"]);
+    expect(f.saved).toEqual(["d_photo"]);
+    expect(f.photoBody).toEqual({
+      text: { title: "Earn your scroll", description: "Cards first.\n\n#studytok" },
+      photos: { urls: ["https://app.example/m/u/b/01.jpg", "https://app.example/m/u/b/02.jpg"], coverIndex: 0 },
+    });
+  });
+
+  it("uploads a video draft", async () => {
+    const f = fake([{ status: "SEND_TO_USER_INBOX", post_ids: [] }]);
+    const out = await publishToTikTok(input({ options: draft, kind: "reel", media: [{ path: "u/v.mp4", mime: "video/mp4", kind: "video" }] }), f.deps);
+    expect(out).toEqual({ type: "inbox" });
+    expect(f.calls).toEqual(["initVideoDraft", "status"]);
+    expect(f.chunks).toEqual(["0-999/1000:1000"]);
+  });
+
+  it("never sends a second draft on a retry", async () => {
+    const f = fake([{ status: "SEND_TO_USER_INBOX", post_ids: [] }]);
+    expect(await publishToTikTok(input({ options: draft, publishId: "d_old" }), f.deps)).toEqual({ type: "inbox" });
+    expect(f.calls).toEqual(["status"]);
+  });
+
+  it("asks to reconnect when drafts weren't allowed, without marking the account signed out", async () => {
+    const f = fake([]);
+    f.deps.api.initPhotoDraft = async () => {
+      throw new TikTokApiError("scope", "scope_not_authorized", 401);
+    };
+    const out = await publishToTikTok(input({ options: draft }), f.deps);
+    expect(out).toMatchObject({ type: "failed", reason: expect.stringMatching(/Reconnect/) });
+    expect(out).not.toHaveProperty("needsReauth");
+  });
+
+  it("waits a day when the inbox is full", async () => {
+    const f = fake([]);
+    f.deps.api.initPhotoDraft = async () => {
+      throw new TikTokApiError("too many", "spam_risk_too_many_pending_share", 403);
+    };
+    expect(await publishToTikTok(input({ options: draft }), f.deps)).toMatchObject({ type: "retry", delayMs: 86_400_000, reason: expect.stringMatching(/inbox/) });
   });
 });
 

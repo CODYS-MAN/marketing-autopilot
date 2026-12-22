@@ -1,4 +1,4 @@
-import type { Brief, VariantStatus } from "@ma/core";
+import { type Brief, isInTikTokInbox, type VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { requireBrand } from "@/lib/auth";
 import { AutoRefresh } from "@/components/auto-refresh";
@@ -8,18 +8,18 @@ export default async function ReviewIndex() {
   const { supabase } = await requireBrand();
   const { data: briefs } = await supabase
     .from("briefs")
-    .select("id, title, media_kind, status, error, created_at, candidate_group, variants(status), pain_points(description, audiences(name))")
+    .select("id, title, media_kind, status, error, created_at, candidate_group, variants(status, draft_sent_at), pain_points(description, audiences(name))")
     .order("created_at", { ascending: false })
     .limit(100)
     .returns<
       (Pick<Brief, "id" | "title" | "media_kind" | "status" | "error" | "created_at" | "candidate_group"> & {
-        variants: { status: VariantStatus }[];
+        variants: { status: VariantStatus; draft_sent_at: string | null }[];
         pain_points: { description: string; audiences: { name: string } | null } | null;
       })[]
     >();
 
   const list = briefs ?? [];
-  const busy = list.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft" || v.status === "publishing"));
+  const busy = list.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft" || (v.status === "publishing" && !isInTikTokInbox(v))));
   return (
     <div className="space-y-4">
       {busy && <AutoRefresh />}
@@ -35,6 +35,7 @@ export default async function ReviewIndex() {
         {list.map((b) => {
           const count = (s: VariantStatus) => b.variants.filter((v) => v.status === s).length;
           const pending = count("pending_review");
+          const inbox = b.variants.filter(isInTikTokInbox).length;
           return (
             <Link key={b.id} href={`/review/${b.id}`} className="flex items-center gap-4 px-4 py-3 hover:bg-zinc-50">
               <div className="min-w-0 flex-1">
@@ -57,6 +58,7 @@ export default async function ReviewIndex() {
                 {b.status === "failed" && <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">failed</span>}
                 {pending > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">{pending} to review</span>}
                 {count("scheduled") > 0 && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">{count("scheduled")} scheduled</span>}
+                {inbox > 0 && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">{inbox} in TikTok inbox</span>}
                 {count("published") > 0 && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">{count("published")} published</span>}
                 {count("failed") > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">{count("failed")} failed</span>}
               </div>

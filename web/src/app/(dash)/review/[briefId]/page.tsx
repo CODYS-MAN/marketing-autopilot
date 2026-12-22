@@ -1,4 +1,4 @@
-import { type Account, type Brief, formatInAccountTz, toLocalInputValue, type Variant } from "@ma/core";
+import { type Account, type Brief, formatInAccountTz, isInTikTokInbox, toLocalInputValue, type Variant } from "@ma/core";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -52,7 +52,7 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
   const urlOf = (path: string) => signed?.find((x) => x.path === path)?.signedUrl ?? "";
 
   const list = variants ?? [];
-  const busy = brief.status === "generating" || list.some((v) => v.status === "draft" || v.status === "publishing");
+  const busy = brief.status === "generating" || list.some((v) => v.status === "draft" || (v.status === "publishing" && !isInTikTokInbox(v)));
   const pending = list.filter((v) => v.status === "pending_review").length;
 
   return (

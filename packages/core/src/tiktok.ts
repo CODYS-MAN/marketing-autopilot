@@ -42,8 +42,16 @@ export interface TikTokCreatorInfo {
   max_video_post_duration_sec: number;
 }
 
+/**
+ * How a post reaches TikTok: `direct` = published by the API (Direct Post); `draft` = uploaded to
+ * the creator's TikTok inbox, where a person picks the settings and posts it in the TikTok app.
+ */
+export const TIKTOK_MODES = ["direct", "draft"] as const;
+export type TikTokMode = (typeof TIKTOK_MODES)[number];
+
 /** The settings a person picks for one TikTok post (stored in variants.platform_options). */
 export const TikTokPostOptionsSchema = z.object({
+  mode: z.enum(TIKTOK_MODES),
   privacy_level: z.enum(TIKTOK_PRIVACY_LEVELS).nullable(),
   allow_comment: z.boolean(),
   allow_duet: z.boolean(),
@@ -62,6 +70,7 @@ export type TikTokPostOptions = z.infer<typeof TikTokPostOptionsSchema>;
 
 /** Guidelines: nothing pre-selected. */
 export const EMPTY_TIKTOK_OPTIONS: TikTokPostOptions = {
+  mode: "direct",
   privacy_level: null,
   allow_comment: false,
   allow_duet: false,
@@ -100,13 +109,15 @@ export const TIKTOK_BRANDED_CONTENT_URL = "https://www.tiktok.com/legal/page/glo
 
 /**
  * Why these settings can't be posted (empty = fine). `audited` = the TikTok app passed TikTok's
- * audit; until then TikTok only accepts private ("Only me") posts.
+ * audit; until then TikTok only accepts private ("Only me") posts. Drafts have no settings here:
+ * the person chooses them in the TikTok app.
  */
 export function tiktokOptionIssues(
   o: TikTokPostOptions,
   info: Pick<TikTokCreatorInfo, "privacy_level_options" | "comment_disabled" | "duet_disabled" | "stitch_disabled"> | null,
   ctx: { kind: TikTokPostKind; audited: boolean },
 ): string[] {
+  if (o.mode === "draft") return [];
   const issues: string[] = [];
   if (!o.privacy_level) issues.push("Choose who can see this TikTok post.");
   else {
@@ -190,6 +201,9 @@ export function classifyTikTokFailure(reason: string): TikTokFailure {
     return { kind: "auth", message: "TikTok access was removed or expired; reconnect the TikTok account." };
   }
   if (r.includes("spam_risk_too_many_posts")) return { kind: "daily_cap", message: "TikTok's daily posting limit for this account is reached; trying again tomorrow." };
+  if (r.includes("spam_risk_too_many_pending_share")) {
+    return { kind: "daily_cap", message: "The TikTok inbox already has 5 unposted drafts from the last 24 hours. Post or delete some; trying again tomorrow." };
+  }
   if (r.includes("spam_risk") || r.includes("banned")) return { kind: "spam", message: `TikTok refused the post as spam risk (${reason}).` };
   if (["duration_check_failed", "file_format_check_failed", "frame_rate_check_failed", "picture_size_check_failed"].some((x) => r.includes(x))) {
     return { kind: "media", message: `TikTok rejected the media (${reason}).` };
@@ -201,4 +215,25 @@ export function classifyTikTokFailure(reason: string): TikTokFailure {
     return { kind: "permanent", message: "TikTok only accepts posts from private accounts until the app passes TikTok's audit. Make the TikTok account private, or finish the audit." };
   }
   return { kind: "permanent", message: `TikTok refused the post (${reason}).` };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drafts waiting in the TikTok inbox
+// ---------------------------------------------------------------------------------------------
+
+/** The draft is in the creator's TikTok inbox and nobody has posted it yet, as far as we know. */
+export function isInTikTokInbox(v: { status: string; draft_sent_at: string | null }): boolean {
+  return v.status === "publishing" && v.draft_sent_at !== null;
+}
+
+/**
+ * When to ask TikTok about a sent draft again: often at first, then rarely; null = stop asking
+ * (after 7 days). The person can still mark it as posted.
+ */
+export function nextDraftCheck(sentAt: Date, now: Date): Date | null {
+  const MIN = 60_000;
+  const age = now.getTime() - sentAt.getTime();
+  if (age > 7 * 24 * 60 * MIN) return null;
+  const wait = age < 60 * MIN ? 5 * MIN : age < 24 * 60 * MIN ? 30 * MIN : 6 * 60 * MIN;
+  return new Date(now.getTime() + wait);
 }

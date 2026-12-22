@@ -4,6 +4,8 @@ import { mediaProxyUrl, signMediaToken, verifyMediaToken } from "./media-token";
 import {
   classifyTikTokFailure,
   EMPTY_TIKTOK_OPTIONS,
+  isInTikTokInbox,
+  nextDraftCheck,
   parseTikTokOptions,
   TIKTOK_CHUNK_SIZE,
   tiktokChunkPlan,
@@ -119,5 +121,26 @@ describe("signed media links", () => {
   });
   it("builds the URL on the verified prefix", () => {
     expect(mediaProxyUrl("https://app.example.com/m/", "u1/b/01.jpg", new Date(at.getTime() + 60_000), secret)).toMatch(/^https:\/\/app\.example\.com\/m\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.jpg$/);
+  });
+});
+
+describe("TikTok drafts", () => {
+  it("need no settings, and older posts stay direct", () => {
+    expect(tiktokOptionIssues({ ...EMPTY_TIKTOK_OPTIONS, mode: "draft" }, null, { kind: "video", audited: false })).toEqual([]);
+    expect(parseTikTokOptions({ privacy_level: "SELF_ONLY", consent: true }).mode).toBe("direct");
+  });
+  it("are in the inbox only between sending and the result", () => {
+    expect(isInTikTokInbox({ status: "publishing", draft_sent_at: "2026-12-22T10:00:00Z" })).toBe(true);
+    expect(isInTikTokInbox({ status: "publishing", draft_sent_at: null })).toBe(false);
+    expect(isInTikTokInbox({ status: "published", draft_sent_at: "2026-12-22T10:00:00Z" })).toBe(false);
+  });
+  it("are checked less and less often, for 7 days", () => {
+    const sent = new Date("2026-12-22T10:00:00Z");
+    const waitAfter = (min: number) => {
+      const now = new Date(sent.getTime() + min * 60_000);
+      const next = nextDraftCheck(sent, now);
+      return next && (next.getTime() - now.getTime()) / 60_000;
+    };
+    expect([0, 90, 2 * 1440, 8 * 1440].map(waitAfter)).toEqual([5, 30, 360, null]);
   });
 });

@@ -45,6 +45,8 @@ Claude writes a separate TikTok caption per language from the English master. Ev
 - commercial-content disclosure;
 - the consent line.
 
+A post can also go out with **Send as draft** (`platform_options.mode = "draft"`): it lands in the creator's TikTok inbox, and a person finishes it in the TikTok app. It stays `publishing` with `draft_sent_at` set ("in TikTok inbox") until TikTok reports it posted or someone marks it.
+
 The settings are checked against TikTok's live creator info when approving and again before posting. The publish id is saved, so a retry polls instead of posting twice. Access tokens (2 h) are refreshed as needed, and the 180-day refresh tokens by a daily job (`refresh_tiktok_tokens`). Stats come from `/v2/video/query/` with the 6-hourly sync. Until the TikTok app passes TikTok's audit (`TIKTOK_AUDITED=0`), posts are "Only me". Setup: [docs/SETUP.md § 7](docs/SETUP.md).
 
 ## UGC outreach

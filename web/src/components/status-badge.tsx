@@ -23,12 +23,13 @@ const LABELS: Record<VariantStatus, string> = {
   rejected: "rejected",
 };
 
-export function StatusBadge({ status }: { status: VariantStatus }) {
-  const working = status === "draft" || status === "publishing";
+/** `inInbox`: a TikTok draft was sent and a person still has to post it, so nothing is running. */
+export function StatusBadge({ status, inInbox = false }: { status: VariantStatus; inInbox?: boolean }) {
+  const working = status === "draft" || (status === "publishing" && !inInbox);
   return (
     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[status]}`}>
       {working && <Spinner className="size-3" />}
-      {LABELS[status]}
+      {inInbox ? "in TikTok inbox" : LABELS[status]}
     </span>
   );
 }

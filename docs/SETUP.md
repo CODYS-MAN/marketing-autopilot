@@ -71,7 +71,7 @@ Marketing Autopilot posts carousels to TikTok as **photo posts** (up to 35 image
 2. **Add products:**
    - **Login Kit.** Redirect URI: `https://<dashboard>/api/tiktok/callback` (for local tests also `http://localhost:3000/api/tiktok/callback`, if TikTok accepts it in Sandbox).
    - **Content Posting API.** Turn on **Direct Post**.
-3. **Scopes:** `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.publish`, `video.list`.
+3. **Scopes:** `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.publish`, `video.upload` (drafts), `video.list`.
 4. **Verify the media URL prefix (needed for photo posts).** TikTok only pulls photos from a verified domain or URL prefix.
    - In the app → Content Posting API → URL properties → add the URL prefix `https://<dashboard>/m/`.
    - TikTok gives you a verification file name and its content. Set them as `TIKTOK_VERIFY_FILE` and `TIKTOK_VERIFY_CONTENT` on Netlify, redeploy, then click Verify. The dashboard serves the file at `/m/<name>`.
@@ -93,6 +93,17 @@ Marketing Autopilot posts carousels to TikTok as **photo posts** (up to 35 image
    - the post appearing on TikTok.
 
    After approval, set `TIKTOK_AUDITED=1` on both Netlify and Fly. From then on posts can be public.
+
+### Send as draft
+
+In the review queue, each TikTok post can go out as **Post directly** (Direct Post, above) or **Send as draft**. A draft goes to the account's TikTok inbox at the scheduled time; you open it in the TikTok app, choose the settings and post it.
+
+- Accounts connected before drafts were added need **Reconnect** once, to allow `video.upload`.
+- Photo drafts keep their title and description. TikTok takes no caption for a video draft, so copy it from the review card.
+- TikTok allows at most 5 unposted drafts per 24 hours. When the inbox is full, the draft waits a day.
+- The post shows as **in TikTok inbox** until TikTok reports it posted (checked for 7 days), or until you click **I posted it** / **I won't post it**. Stats need TikTok's post id, which it gives only for public posts.
+- TikTok's docs list the "Only me" limit under Direct Post and don't say whether it covers drafts from an unaudited or Sandbox app. Check with a real post before relying on it.
+- Photo drafts also need the verified `/m/` prefix and `MEDIA_PROXY_*`.
 
 Notes:
 - TikTok logins renew automatically: access tokens last 2 hours, and the worker refreshes them. The 180-day refresh token is renewed by a daily job, so an account stays connected as long as it's in use.
