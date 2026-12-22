@@ -1,5 +1,5 @@
 "use client";
-import { captionLimits, composeCaption, EDITABLE_STATUSES, parseTikTokOptions, tiktokPostKind, type Variant } from "@ma/core";
+import { captionLimits, composeCaption, EDITABLE_STATUSES, isInTikTokInbox, parseTikTokOptions, tiktokPhotoText, tiktokPostKind, tiktokVideoTitle, type Variant } from "@ma/core";
 import { useActionState, useCallback, useState } from "react";
 import { Working } from "@/components/spinner";
 import { StatusBadge } from "@/components/status-badge";
@@ -8,6 +8,8 @@ import {
   type ActionResult,
   approveAll,
   approveVariant,
+  markDraftNotPosted,
+  markDraftPosted,
   pickCandidate,
   regenerateVariant,
   rejectCandidateSet,
@@ -68,6 +70,52 @@ export function RejectSetButton({ briefId, count }: { briefId: string; count: nu
   );
 }
 
+/** A sent draft: what to do in the TikTok app, the caption to paste, and how it ended. */
+function InboxDraft({ id, video, title, text }: { id: string; video: boolean; title: string; text: string }) {
+  const [postedR, posted] = useActionState<ActionResult, FormData>(markDraftPosted, {});
+  const [notR, notPosted] = useActionState<ActionResult, FormData>(markDraftNotPosted, {});
+  const [copied, setCopied] = useState("");
+  const copy = async (what: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(`${what} copied`);
+    } catch {
+      setCopied("Couldn't copy: select the text and copy it by hand");
+    }
+  };
+  return (
+    <form action={posted} className="flex flex-col gap-2 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm">
+      <input type="hidden" name="id" value={id} />
+      <p>
+        <b>The draft is in your TikTok inbox.</b> Open the TikTok app, tap the notification in your inbox,{" "}
+        {video ? "paste the caption" : "check the text"} and post it.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {!video && (
+          <button type="button" className="btn" onClick={() => copy("Title", title)}>
+            Copy title
+          </button>
+        )}
+        <button type="button" className="btn" onClick={() => copy(video ? "Caption" : "Description", text)}>
+          {video ? "Copy caption" : "Copy description"}
+        </button>
+        <span className="text-xs text-zinc-600" role="status">{copied}</span>
+      </div>
+      <p className="help">This changes to published by itself once TikTok reports the post. You can also mark it here.</p>
+      <div className="flex flex-wrap gap-2">
+        <SubmitButton className="btn-primary" formAction={posted} pendingText="Saving…">
+          I posted it
+        </SubmitButton>
+        <SubmitButton formAction={notPosted} pendingText="Saving…">
+          I won&rsquo;t post it
+        </SubmitButton>
+      </div>
+      <Msg r={postedR} />
+      <Msg r={notR} />
+    </form>
+  );
+}
+
 export function VariantCard(props: {
   variant: Variant;
   handle: string;
@@ -95,6 +143,8 @@ export function VariantCard(props: {
   const full = composeCaption(caption, tags);
   const length = tiktok ? full.length : [...full].length;
   const titleLength = (caption.trim().split(/\r?\n/)[0] ?? "").trim().length;
+  const inInbox = isInTikTokInbox(v);
+  const photoText = tiktokPhotoText(v.caption, v.hashtags);
   const photoTitle = tiktok && v.kind !== "reel";
   const busy = saving || approving || regening;
 
@@ -107,8 +157,17 @@ export function VariantCard(props: {
             {tiktok ? "TikTok" : "Instagram"} · {v.locale} · {tiktok ? (v.kind === "reel" ? "video" : "photo post") : v.kind}
           </div>
         </div>
-        <StatusBadge status={v.status} />
+        <StatusBadge status={v.status} inInbox={inInbox} />
       </div>
+
+      {inInbox && (
+        <InboxDraft
+          id={v.id}
+          video={v.kind === "reel"}
+          title={photoText.title}
+          text={v.kind === "reel" ? tiktokVideoTitle(v.caption, v.hashtags) : photoText.description}
+        />
+      )}
 
       {v.status === "draft" ? (
         <p className="text-sm text-zinc-500">

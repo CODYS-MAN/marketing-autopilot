@@ -33,6 +33,9 @@ export interface TikTokPostInfo {
   auto_add_music?: boolean;
 }
 
+/** Drafts: only photos carry text; TikTok takes no caption for a video draft. */
+export type TikTokDraftText = { title: string; description: string };
+
 export interface TikTokStatus {
   status: TikTokPublishStatus;
   fail_reason?: string;
@@ -62,6 +65,9 @@ export interface TikTokApi {
   initVideo(token: string, postInfo: TikTokPostInfo, upload: { video_size: number; chunk_size: number; total_chunk_count: number }): Promise<{ publish_id: string; upload_url: string }>;
   uploadChunk(uploadUrl: string, bytes: Uint8Array, range: { first: number; last: number; total: number }, mime: string): Promise<void>;
   initPhoto(token: string, postInfo: TikTokPostInfo, photos: { urls: string[]; coverIndex: number }): Promise<{ publish_id: string }>;
+  /** "Upload to TikTok" (scope video.upload): lands in the creator's inbox as a draft. */
+  initVideoDraft(token: string, upload: { video_size: number; chunk_size: number; total_chunk_count: number }): Promise<{ publish_id: string; upload_url: string }>;
+  initPhotoDraft(token: string, text: TikTokDraftText, photos: { urls: string[]; coverIndex: number }): Promise<{ publish_id: string }>;
   status(token: string, publishId: string): Promise<TikTokStatus>;
   refresh(refreshToken: string): Promise<TikTokTokens>;
   queryVideos(token: string, ids: string[]): Promise<TikTokVideoStats[]>;
@@ -131,6 +137,20 @@ export function httpTikTokApi(cfg: { clientKey: string; clientSecret: string }):
         body: JSON.stringify({
           media_type: "PHOTO",
           post_mode: "DIRECT_POST",
+          post_info,
+          source_info: { source: "PULL_FROM_URL", photo_images: photos.urls, photo_cover_index: photos.coverIndex },
+        }),
+      });
+    },
+    async initVideoDraft(token, upload) {
+      return call("/post/publish/inbox/video/init/", { token, body: JSON.stringify({ source_info: { source: "FILE_UPLOAD", ...upload } }) });
+    },
+    async initPhotoDraft(token, post_info, photos) {
+      return call("/post/publish/content/init/", {
+        token,
+        body: JSON.stringify({
+          media_type: "PHOTO",
+          post_mode: "MEDIA_UPLOAD",
           post_info,
           source_info: { source: "PULL_FROM_URL", photo_images: photos.urls, photo_cover_index: photos.coverIndex },
         }),

@@ -11,6 +11,8 @@ export interface CalendarItem {
   briefId: string;
   at: string;
   status: VariantStatus;
+  /** Status in words. */
+  label: string;
   handle: string;
   locale: string;
   permalink: string | null;
@@ -78,7 +80,7 @@ export function CalendarView({ year, month, items }: { year: number; month: numb
                     key={it.id}
                     href={it.permalink ?? `/review/${it.briefId}`}
                     target={it.permalink ? "_blank" : undefined}
-                    title={`${it.status}: ${it.caption}`}
+                    title={`${it.label}: ${it.caption}`}
                     className="flex items-center gap-1 truncate rounded px-1 text-xs hover:bg-zinc-100"
                   >
                     <span className={`h-2 w-2 shrink-0 rounded-full ${DOT[it.status] ?? "bg-zinc-400"}`} />

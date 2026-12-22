@@ -4,6 +4,7 @@ import {
   type Brand,
   canTransition,
   EDITABLE_STATUSES,
+  isInTikTokInbox,
   fromLocalInputValue,
   normalizeHashtags,
   parseTikTokOptions,
@@ -18,6 +19,7 @@ import { z } from "zod";
 import { requireBrand } from "@/lib/auth";
 import { serverEnv } from "@/lib/env";
 import { checkCaption, freeSlotFor } from "@/lib/review";
+import { createAdminClient } from "@/lib/supabase/server";
 import { creatorInfo } from "@/lib/tiktok";
 
 export type ActionResult = { ok?: string; error?: string };
@@ -51,6 +53,7 @@ function parseEdit(form: FormData) {
 /** TikTok post settings from the review form (present only on TikTok variants). */
 function tiktokOptionsFrom(form: FormData): TikTokPostOptions | null {
   if (form.get("tt_present") !== "1") return null;
+  if (form.get("tt_mode") === "draft") return parseTikTokOptions({ mode: "draft" });
   const on = (k: string) => form.get(k) === "on";
   const privacy = String(form.get("tt_privacy") ?? "");
   return parseTikTokOptions({
@@ -96,7 +99,8 @@ async function approveOne(ctx: Ctx, v: Variant, a: Account): Promise<string | nu
   if (a.status !== "connected") return `@${a.handle} needs to be reconnected first`;
   const { blocking } = await checkCaption(ctx.supabase, v, ctx.brand as Brand);
   if (blocking.length) return blocking.map((i) => i.message).join(" ");
-  if (a.platform === "tiktok") {
+  const options = parseTikTokOptions(v.platform_options);
+  if (a.platform === "tiktok" && options.mode === "direct") {
     // TikTok's rules: the person's settings must fit what the creator can do right now.
     let info: TikTokCreatorInfo;
     try {
@@ -104,7 +108,7 @@ async function approveOne(ctx: Ctx, v: Variant, a: Account): Promise<string | nu
     } catch (e) {
       return `Couldn't check the TikTok account: ${(e as Error).message}`;
     }
-    const issues = tiktokOptionIssues(parseTikTokOptions(v.platform_options), info, { kind: tiktokPostKind(v.kind), audited: serverEnv.tiktokAudited() });
+    const issues = tiktokOptionIssues(options, info, { kind: tiktokPostKind(v.kind), audited: serverEnv.tiktokAudited() });
     if (issues.length) return issues.join(" ");
   }
 
@@ -157,7 +161,8 @@ export async function approveVariant(_prev: ActionResult, form: FormData): Promi
     const { v, a } = await applyEdits(ctx, form);
     const err = await approveOne(ctx, v, a);
     refresh();
-    return err ? { error: err } : { ok: "Approved and scheduled" };
+    if (err) return { error: err };
+    return { ok: parseTikTokOptions(v.platform_options).mode === "draft" ? "Approved. The draft goes to your TikTok inbox at the scheduled time." : "Approved and scheduled" };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -224,6 +229,51 @@ export async function rejectVariant(_prev: ActionResult, form: FormData) {
 /** Pull a scheduled/approved variant back into review (cancels its publish job). */
 export async function unscheduleVariant(_prev: ActionResult, form: FormData) {
   return simpleTransition(form, "pending_review", "variant_unscheduled");
+}
+
+/**
+ * A draft in the TikTok inbox: the person says whether they posted it. Publish results are
+ * server-managed, so this writes with the service role after `load` checked access to the post.
+ */
+async function settleDraft(form: FormData, posted: boolean): Promise<ActionResult> {
+  try {
+    const ctx = await requireBrand();
+    const { v } = await load(ctx, z.string().uuid().parse(form.get("id")));
+    if (!isInTikTokInbox(v)) return { error: "This post isn't waiting in the TikTok inbox any more" };
+    const patch: Partial<Variant> = posted
+      ? { status: "published", published_at: new Date().toISOString(), error: null }
+      : {
+          status: "failed",
+          error: "You marked this draft as not posted. Delete it in TikTok, then approve again to send a new one.",
+          remote_container_id: null,
+          draft_sent_at: null,
+        };
+    const { data, error } = await createAdminClient()
+      .from("variants")
+      .update(patch)
+      .eq("id", v.id)
+      .eq("status", "publishing")
+      .not("draft_sent_at", "is", null)
+      .select("id")
+      .maybeSingle();
+    if (error) return { error: error.message };
+    if (!data) return { error: "This post isn't waiting in the TikTok inbox any more" };
+    await ctx.supabase
+      .from("audit_log")
+      .insert({ action: posted ? "variant_draft_marked_posted" : "variant_draft_marked_not_posted", entity: "variant", entity_id: v.id });
+    refresh();
+    return { ok: "Done" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function markDraftPosted(_prev: ActionResult, form: FormData) {
+  return settleDraft(form, true);
+}
+
+export async function markDraftNotPosted(_prev: ActionResult, form: FormData) {
+  return settleDraft(form, false);
 }
 
 /**

@@ -167,6 +167,8 @@ export interface Variant {
   platform_options: Record<string, unknown>;
   publish_attempts: number;
   published_at: string | null;
+  /** TikTok "Send as draft": when the draft reached the creator's TikTok inbox. */
+  draft_sent_at: string | null;
   created_at: string;
   updated_at: string;
 }

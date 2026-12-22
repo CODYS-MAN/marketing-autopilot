@@ -32,8 +32,9 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
       </div>
       {tiktokReady && !audited && (accounts ?? []).some((a) => a.platform === "tiktok") && (
         <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
-          The TikTok app hasn&rsquo;t passed TikTok&rsquo;s audit yet, so TikTok posts are published as &ldquo;Only me&rdquo; and the TikTok
-          account must be private. After the audit, set TIKTOK_AUDITED=1.
+          The TikTok app hasn&rsquo;t passed TikTok&rsquo;s audit yet, so posts sent with &ldquo;Post directly&rdquo; are published as &ldquo;Only
+          me&rdquo; and the TikTok account must be private. After the audit, set TIKTOK_AUDITED=1. To use &ldquo;Send as draft&rdquo;,
+          click Reconnect once on accounts you connected before drafts were added.
         </p>
       )}
       {typeof sp.connected === "string" && (

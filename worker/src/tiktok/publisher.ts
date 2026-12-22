@@ -20,6 +20,9 @@ import { type TikTokApi, TikTokApiError, type TikTokPostInfo } from "./api";
  *   creator info ──► check the person's settings ──► init (photo: pull from our /m/ URLs;
  *   video: upload in chunks) ──► save publish_id ──► poll status ──► PUBLISH_COMPLETE → post id
  *
+ * Drafts (options.mode = "draft") use the "Upload to TikTok" endpoints instead: no settings and no
+ * creator info, and the post is done here once it is in the creator's TikTok inbox.
+ *
  * A saved publish_id means TikTok already has the post: a retry only polls it, so nothing is
  * posted twice. FAILED statuses that are worth retrying clear the id and start over.
  */
@@ -52,7 +55,7 @@ export interface TikTokPublishDeps {
 
 class Stop extends Error {
   constructor(readonly outcome: PublishOutcome) {
-    super(outcome.type === "published" ? "published" : outcome.reason);
+    super("reason" in outcome ? outcome.reason : outcome.type);
   }
 }
 
@@ -72,6 +75,11 @@ function failureOutcome(reason: string): PublishOutcome {
   }
 }
 
+function photoText(input: TikTokPublishInput): { title: string; description: string } {
+  const t = tiktokPhotoText(input.caption, input.hashtags);
+  return { title: t.title, description: t.description.slice(0, TIKTOK_LIMITS.photoDescriptionMax) };
+}
+
 function postInfo(input: TikTokPublishInput): TikTokPostInfo {
   const o = input.options;
   const kind = tiktokPostKind(input.kind);
@@ -83,24 +91,29 @@ function postInfo(input: TikTokPublishInput): TikTokPostInfo {
     is_aigc: o.is_aigc,
   };
   if (kind === "photo") {
-    const t = tiktokPhotoText(input.caption, input.hashtags);
-    return { ...base, title: t.title, description: t.description.slice(0, TIKTOK_LIMITS.photoDescriptionMax), auto_add_music: true };
+    return { ...base, ...photoText(input), auto_add_music: true };
   }
   return { ...base, title: tiktokVideoTitle(input.caption, input.hashtags).slice(0, TIKTOK_LIMITS.videoCaptionMax), disable_duet: !o.allow_duet, disable_stitch: !o.allow_stitch };
 }
 
 async function start(input: TikTokPublishInput, deps: TikTokPublishDeps): Promise<string> {
   const kind = tiktokPostKind(input.kind);
-  // The guidelines: check the creator can post, with these settings, right before posting.
-  const info = await deps.api.creatorInfo(input.token);
-  const issues = tiktokOptionIssues(input.options, info, { kind, audited: input.audited });
-  if (issues.length) throw new Stop({ type: "failed", reason: `TikTok post settings need another look: ${issues.join(" ")}` });
+  const draft = input.options.mode === "draft";
+  if (!draft) {
+    // The guidelines: check the creator can post, with these settings, right before posting.
+    const info = await deps.api.creatorInfo(input.token);
+    const issues = tiktokOptionIssues(input.options, info, { kind, audited: input.audited });
+    if (issues.length) throw new Stop({ type: "failed", reason: `TikTok post settings need another look: ${issues.join(" ")}` });
+  }
 
   if (kind === "photo") {
     const photos = input.media.filter((m) => m.kind === "image");
     if (photos.length === 0 || photos.length !== input.media.length) throw new Stop({ type: "failed", reason: "A TikTok photo post needs only images." });
     if (photos.length > TIKTOK_LIMITS.photosMax) throw new Stop({ type: "failed", reason: `TikTok allows at most ${TIKTOK_LIMITS.photosMax} photos.` });
-    const { publish_id } = await deps.api.initPhoto(input.token, postInfo(input), { urls: photos.map((p) => deps.photoUrl(p.path)), coverIndex: 0 });
+    const images = { urls: photos.map((p) => deps.photoUrl(p.path)), coverIndex: 0 };
+    const { publish_id } = draft
+      ? await deps.api.initPhotoDraft(input.token, photoText(input), images)
+      : await deps.api.initPhoto(input.token, postInfo(input), images);
     await deps.savePublishId(input.variantId, publish_id);
     return publish_id;
   }
@@ -109,11 +122,10 @@ async function start(input: TikTokPublishInput, deps: TikTokPublishDeps): Promis
   if (!video || video.kind !== "video") throw new Stop({ type: "failed", reason: "A TikTok video post needs a video." });
   const { bytes, mime } = await deps.download(video.path);
   const plan = tiktokChunkPlan(bytes.byteLength);
-  const { publish_id, upload_url } = await deps.api.initVideo(input.token, postInfo(input), {
-    video_size: bytes.byteLength,
-    chunk_size: plan.chunkSize,
-    total_chunk_count: plan.totalChunks,
-  });
+  const upload = { video_size: bytes.byteLength, chunk_size: plan.chunkSize, total_chunk_count: plan.totalChunks };
+  const { publish_id, upload_url } = draft
+    ? await deps.api.initVideoDraft(input.token, upload)
+    : await deps.api.initVideo(input.token, postInfo(input), upload);
   for (const r of plan.ranges) {
     await deps.api.uploadChunk(upload_url, bytes.subarray(r.first, r.last + 1), { ...r, total: bytes.byteLength }, mime || "video/mp4");
   }
@@ -133,6 +145,7 @@ export async function publishToTikTok(input: TikTokPublishInput, deps: TikTokPub
         const id = s.post_ids[0] ?? null;
         return { type: "published", mediaId: id, permalink: id ? tiktokPermalink(input.handle, tiktokPostKind(input.kind), id) : null };
       }
+      if (s.status === "SEND_TO_USER_INBOX" && input.options.mode === "draft") return { type: "inbox" };
       if (s.status === "FAILED") {
         const outcome = failureOutcome(s.fail_reason ?? "unknown");
         // This post is dead on TikTok's side: a retry has to post again.
@@ -145,6 +158,10 @@ export async function publishToTikTok(input: TikTokPublishInput, deps: TikTokPub
   } catch (e) {
     if (e instanceof Stop) return e.outcome;
     if (e instanceof TikTokApiError) {
+      // The login works, it just predates drafts: don't mark the whole account as signed out.
+      if (input.options.mode === "draft" && e.code === "scope_not_authorized") {
+        return { type: "failed", reason: "TikTok hasn't allowed drafts for this account yet. Open Accounts, click Reconnect and allow everything, then approve again." };
+      }
       if (e.code === "rate_limit_exceeded" || e.status === 429) return { type: "retry", reason: e.message, delayMs: 60_000 };
       if (e.status >= 500 || e.code === "internal" || e.code === "upload_failed") return { type: "retry", reason: e.message };
       return failureOutcome(`${e.code}: ${e.message}`);

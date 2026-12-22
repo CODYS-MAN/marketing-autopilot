@@ -42,6 +42,8 @@ export interface PublishDeps {
 
 export type PublishOutcome =
   | { type: "published"; mediaId: string | null; permalink: string | null; recovered?: boolean }
+  /** TikTok draft: in the creator's inbox, waiting for a person to post it. */
+  | { type: "inbox" }
   | { type: "retry"; reason: string; delayMs?: number }
   | { type: "failed"; reason: string; needsReauth?: boolean };
 
@@ -51,7 +53,7 @@ const CREATE_RETRY_DELAYS_MS = [5_000, 15_000];
 
 class Outcome extends Error {
   constructor(readonly outcome: PublishOutcome) {
-    super(outcome.type === "published" ? "published" : outcome.reason);
+    super("reason" in outcome ? outcome.reason : outcome.type);
   }
 }
 
