@@ -1,4 +1,5 @@
-import { SLIDE_HEIGHT, SLIDE_WIDTH } from "@ma/core";
+import { createHash } from "node:crypto";
+import { SLIDE_FILES_URL, SLIDE_HEIGHT, SLIDE_WIDTH } from "@ma/core";
 import { type Browser, chromium } from "playwright-core";
 import { log } from "../log";
 
@@ -15,6 +16,40 @@ export interface SlideRenderer {
 
 /** Hosts a rendered slide may load: Google Fonts only. Everything else (images, trackers) is blocked. */
 const ALLOWED_HOSTS = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+
+/** Fly's shared CPU slows to a crawl once its burst is used up, so give a slide plenty of time. */
+const LOAD_TIMEOUT_MS = 90_000;
+
+type SlideFile = { contentType: string; body: Buffer };
+
+const BIG_DATA_URL_CHARS = 100_000;
+const DATA_URL_START = /data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,/g;
+
+/**
+ * Moves images and fonts over about 75 KB out of a document into `files`, and points the document at
+ * them. A carousel's slides share their files, and a document with a 6 MB font inside it takes the
+ * browser several times longer to load.
+ */
+export function moveBigFiles(doc: string, files: Map<string, SlideFile>): string {
+  let out = "";
+  let done = 0;
+  // Scans for the end by hand: a regular expression over millions of characters overflows the stack.
+  for (const m of doc.matchAll(DATA_URL_START)) {
+    const start = m.index + m[0].length;
+    let end = start;
+    while (end < doc.length && isBase64(doc.charCodeAt(end))) end++;
+    if (end - start < BIG_DATA_URL_CHARS) continue;
+    const data = doc.slice(start, end);
+    const url = SLIDE_FILES_URL + createHash("sha256").update(data).digest("hex").slice(0, 16);
+    if (!files.has(url)) files.set(url, { contentType: m[1]!, body: Buffer.from(data, "base64") });
+    out += doc.slice(done, m.index) + url;
+    done = end;
+  }
+  return out + doc.slice(done);
+}
+
+/** A–Z, a–z, 0–9, "+", "/" and "=". */
+const isBase64 = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 47 && c <= 57) || c === 43 || c === 61;
 
 /**
  * Runs inside the page: for every [data-field] span, shrink its box's font size in steps
@@ -73,8 +108,12 @@ export class ChromeSlideRenderer implements SlideRenderer {
       javaScriptEnabled: false,
     });
     try {
+      const files = new Map<string, SlideFile>();
       await context.route("**/*", (route) => {
         const url = route.request().url();
+        const file = files.get(url);
+        // Fonts load cross-origin here, so they need the CORS header.
+        if (file) return route.fulfill({ ...file, headers: { "access-control-allow-origin": "*" } });
         if (url.startsWith("data:") || url === "about:blank") return route.continue();
         let host = "";
         try {
@@ -87,8 +126,9 @@ export class ChromeSlideRenderer implements SlideRenderer {
       const page = await context.newPage();
       const out: RenderedSlide[] = [];
       for (const doc of documents) {
-        await page.setContent(doc, { waitUntil: "networkidle", timeout: 30_000 });
-        await page.evaluate("document.fonts.ready");
+        await page.setContent(moveBigFiles(doc, files), { waitUntil: "load", timeout: LOAD_TIMEOUT_MS });
+        // Laying the page out starts the font downloads; `ready` then waits for them.
+        await page.evaluate("document.body.offsetHeight, document.fonts.ready.then(() => true)");
         const overflow = (await page.evaluate(FIT_SCRIPT)) as string[];
         const jpeg = await page.screenshot({ type: "jpeg", quality: 92, clip: { x: 0, y: 0, width: SLIDE_WIDTH, height: SLIDE_HEIGHT } });
         out.push({ jpeg, overflow });

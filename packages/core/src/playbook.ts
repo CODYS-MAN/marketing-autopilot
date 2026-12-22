@@ -228,6 +228,9 @@ export function googleFontsUrl(fonts: string[]): string | null {
   return families.length ? `https://fonts.googleapis.com/css2?${families.join("&")}&display=block` : null;
 }
 
+/** Made-up address under which the renderer serves a slide's big images and fonts from memory. */
+export const SLIDE_FILES_URL = "https://slide-files.invalid/";
+
 /** A full HTML document for one slide, sized exactly 1080×1350. Scripts are stripped. */
 export function slideDocument(template: Pick<CarouselTemplate, "fonts" | "css">, innerHtml: string, extraCss = ""): string {
   const fontsUrl = googleFontsUrl(template.fonts);
@@ -239,7 +242,7 @@ ${fontsUrl ? `<link rel="stylesheet" href="${escapeHtml(fontsUrl)}">` : ""}
 html, body { margin: 0; padding: 0; width: ${SLIDE_WIDTH}px; height: ${SLIDE_HEIGHT}px; overflow: hidden; }
 *, *::before, *::after { box-sizing: border-box; }
 .slide { position: relative; width: ${SLIDE_WIDTH}px; height: ${SLIDE_HEIGHT}px; overflow: hidden; }
-img:not([src^="data:"]) { display: none; }
+img:not([src^="data:"]):not([src^="${SLIDE_FILES_URL}"]) { display: none; }
 </style>
 ${extraCss ? `<style>${extraCss.replace(/<\/style/gi, "")}</style>` : ""}
 <style>${strip(template.css).replace(/<\/style/gi, "")}</style>

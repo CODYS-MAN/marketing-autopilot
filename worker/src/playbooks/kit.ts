@@ -60,7 +60,7 @@ export async function kitImagesForClaude(db: Db, kit: KitForPrompt): Promise<Ima
   return out;
 }
 
-/** Data URLs for every kit file these slides need, plus @font-face for an uploaded brand font. */
+/** Data URLs for every kit file these slides need, plus @font-face for an uploaded brand font the template uses. */
 export async function kitRenderContext(
   db: Db,
   kit: KitForPrompt | null,
@@ -80,7 +80,9 @@ export async function kitRenderContext(
   }
   let extraCss = "";
   const font = kit.assets.find((a) => a.id === kit.visual.typography.font_asset_id && a.kind === "font");
-  if (font && kit.visual.typography.family) {
+  // Font files run to several MB, so load it only for a template that names the family.
+  const family = kit.visual.typography.family.toLowerCase();
+  if (font && family && [template.css, ...template.layouts.map((l) => l.html)].some((t) => t.toLowerCase().includes(family))) {
     const buf = await download(db, font);
     const ext = font.storage_path?.split(".").pop()?.toLowerCase() ?? "ttf";
     if (buf) extraCss = fontFaceCss(kit.visual.typography.family, `data:font/${ext};base64,${buf.toString("base64")}`, ext);
