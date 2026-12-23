@@ -49,6 +49,9 @@ export interface TikTokRequest extends CopyContext {
   previous?: Pick<CaptionOutput, "caption" | "hashtags">;
 }
 
+/** The caption for the Reel made from a carousel, in `locale`, written from the English master. */
+export type ReelRequest = TranscreateRequest;
+
 export interface CopyResult {
   output: CaptionOutput;
   /** Issues still present after the last attempt (shown to the reviewer as warnings). */
@@ -223,6 +226,25 @@ Write the "notes" field in English.`,
   };
 }
 
+export function buildReelMessage(req: ReelRequest): Anthropic.MessageParam {
+  const english = req.locale.toLowerCase().startsWith("en");
+  return {
+    role: "user",
+    content: `Write the Instagram caption for a Reel${english ? "" : ` in ${req.locale}, as a native ${req.locale} creator would write it (transcreate, don't translate literally; follow the glossary exactly)`}.
+
+The Reel is a silent video that pages through the slides of a carousel we also post. Start from the carousel's caption below: keep its message and call to action, but write it fresh for a Reel. Reel viewers see only the first line, so open with a different hook that makes sense on its own, and keep the whole caption to 2–5 short lines. Don't mention slides, pages, carousels or swiping. Pick 3–8 hashtags people search${english ? "" : " in that market"}.
+
+<carousel_caption locale="en-US">
+${req.master.caption}
+</carousel_caption>
+<carousel_hashtags>${req.master.hashtags.join(" ")}</carousel_hashtags>
+<creator_notes>${req.briefNotes || "(none)"}</creator_notes>
+${feedbackBlock(req.note, req.previous)}
+
+Write the "notes" field in English.`,
+  };
+}
+
 function issuesFeedback(issues: CaptionIssue[]): string {
   return `Your caption breaks these rules:\n${issues.map((i) => `- ${i.message}`).join("\n")}\n\nReturn a corrected version.`;
 }
@@ -273,6 +295,19 @@ export class Copywriter {
         model: this.models.localize,
         system: buildSystemPrompt(req),
         first: buildTranscreateMessage(req),
+        sourceText: req.master.caption,
+      },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+    );
+  }
+
+  writeReel(req: ReelRequest): Promise<CopyResult> {
+    return writeValidated(
+      this.call,
+      {
+        model: req.locale.toLowerCase().startsWith("en") ? this.models.master : this.models.localize,
+        system: buildSystemPrompt(req),
+        first: buildReelMessage(req),
         sourceText: req.master.caption,
       },
       { bannedClaims: req.brand.banned_claims, glossary: req.glossary },

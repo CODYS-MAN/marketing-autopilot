@@ -1,11 +1,11 @@
 "use server";
 import { randomUUID } from "node:crypto";
-import { isValidTimeZone, type Playbook } from "@ma/core";
+import { isValidTimeZone, type Playbook, playbookDueDate } from "@ma/core";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireBrand } from "@/lib/auth";
-import { activePainPointCount } from "@/lib/playbooks";
+import { activePainPointCount, scheduleLabel } from "@/lib/playbooks";
 
 export type ActionResult = { ok?: string; error?: string };
 
@@ -53,10 +53,10 @@ const Settings = z.object({
   topic_source: z.enum(["brief", "audiences"]),
   accounts: z.array(z.string().uuid()),
   candidates_per_run: z.coerce.number().int().min(1).max(4),
+  make_reels: z.boolean(),
   run_days: z.array(z.coerce.number().int().min(0).max(6)).min(1, "Pick at least one day"),
   run_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM"),
   timezone: z.string().refine(isValidTimeZone, "Unknown timezone"),
-  active: z.boolean(),
 });
 
 export async function savePlaybook(_prev: ActionResult, form: FormData): Promise<ActionResult> {
@@ -68,14 +68,13 @@ export async function savePlaybook(_prev: ActionResult, form: FormData): Promise
       topic_source: form.get("topic_source") ?? "brief",
       accounts: form.getAll("accounts"),
       candidates_per_run: form.get("candidates_per_run"),
+      make_reels: form.get("make_reels") === "on",
       run_days: form.getAll("run_days"),
       run_time: form.get("run_time"),
       timezone: form.get("timezone"),
-      active: form.get("active") === "on",
     });
     const pb = await loadPlaybook(ctx, s.id);
-    if (s.active && pb.template_status !== "approved") throw new Error("Approve a template before switching on daily runs");
-    if (s.active && s.accounts.length === 0) throw new Error("Pick at least one account before switching on daily runs");
+    if (pb.active && s.accounts.length === 0) throw new Error("Pick at least one account, or pause the playbook first");
     const { data: owned } = await ctx.supabase.from("accounts").select("id").in("id", s.accounts);
     if ((owned ?? []).length !== s.accounts.length) throw new Error("Unknown account selected");
     const { error } = await ctx.supabase
@@ -86,14 +85,31 @@ export async function savePlaybook(_prev: ActionResult, form: FormData): Promise
         topic_source: s.topic_source,
         target_account_ids: s.accounts,
         candidates_per_run: s.candidates_per_run,
+        make_reels: s.make_reels,
         run_days: s.run_days,
         run_time: s.run_time,
         timezone: s.timezone,
-        active: s.active,
       })
       .eq("id", s.id);
     if (error) throw new Error(error.message);
     return "Saved";
+  });
+}
+
+/** Stop the scheduled runs, or start them again. Settings, template and finished posts stay as they are. */
+export async function setPlaybookActive(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  return run(async (ctx) => {
+    const pb = await loadPlaybook(ctx, z.string().uuid().parse(form.get("id")));
+    const active = z.enum(["true", "false"]).parse(form.get("active")) === "true";
+    if (active && pb.template_status !== "approved") throw new Error("Approve a template first (step 3)");
+    if (active && pb.target_account_ids.length === 0) throw new Error("Pick at least one account first (step 2)");
+    const { error } = await ctx.supabase.from("playbooks").update({ active }).eq("id", pb.id);
+    if (error) throw new Error(error.message);
+    await ctx.supabase.from("audit_log").insert({ action: active ? "playbook_resumed" : "playbook_paused", entity: "playbook", entity_id: pb.id });
+    if (!active) return "Paused. No new content until you resume.";
+    return playbookDueDate({ ...pb, active }, new Date())
+      ? "Running. Today's run starts within 15 minutes."
+      : `Running ${scheduleLabel(pb)}.`;
   });
 }
 

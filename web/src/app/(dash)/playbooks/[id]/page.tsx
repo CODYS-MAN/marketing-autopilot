@@ -3,11 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
-import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
 import { activePainPointCount, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
-import { deletePlaybook } from "../actions";
-import { GenerateNowButton, ReferenceUploader, SettingsForm, TemplateActions } from "./forms";
+import { PlaybookSwitch } from "../playbook-switch";
+import { DeletePlaybookButton, GenerateNowButton, ReferenceUploader, SettingsForm, TemplateActions } from "./forms";
 
 type RunBrief = {
   id: string;
@@ -73,12 +72,10 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
             {p.active ? `Running ${scheduleLabel(p)}` : "Paused"} · {TEMPLATE_LABEL[p.template_status]}
           </p>
         </div>
-        <form action={deletePlaybook}>
-          <input type="hidden" name="id" value={p.id} />
-          <SubmitButton className="btn-danger" pendingText="Deleting…">
-            Delete playbook
-          </SubmitButton>
-        </form>
+        <div className="flex flex-wrap items-start gap-2">
+          <PlaybookSwitch id={p.id} active={p.active} started={!!p.last_run_on} what="playbook" />
+          <DeletePlaybookButton id={p.id} name={p.name} />
+        </div>
       </div>
 
       <section className="card space-y-3">
@@ -157,6 +154,9 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
           )}
         </p>
         {p.last_error && <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">{p.last_error}</p>}
+        {!p.active && (
+          <p className="text-sm text-zinc-500">The playbook is paused. You can still make one set of candidates by hand.</p>
+        )}
         <GenerateNowButton playbook={p} />
         {writing && (
           <p className="text-sm text-zinc-600">

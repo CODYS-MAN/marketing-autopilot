@@ -6,7 +6,7 @@ import { FilePicker } from "@/components/file-picker";
 import { Spinner } from "@/components/spinner";
 import { SubmitButton } from "@/components/submit-button";
 import { createClient } from "@/lib/supabase/browser";
-import { type ActionResult, approveTemplate, generateNow, requestTemplateBuild, savePlaybook, setReferences } from "../actions";
+import { type ActionResult, approveTemplate, deletePlaybook, generateNow, requestTemplateBuild, savePlaybook, setReferences } from "../actions";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const REF_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -80,6 +80,25 @@ export function SettingsForm({ playbook: p, accounts, activePainPoints }: { play
           ))}
         </div>
       </div>
+      <div>
+        <label className="label">Formats</label>
+        <div className="space-y-1 text-sm">
+          <label className="flex items-start gap-2 text-zinc-500">
+            <input type="checkbox" checked disabled className="mt-1" />
+            <span>Carousel</span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" name="make_reels" defaultChecked={p.make_reels} className="mt-1" />
+            <span>
+              Also a Reel from every carousel: a vertical video that pages through the same slides. Instagram accounts only.
+            </span>
+          </label>
+        </div>
+        <p className="help">
+          Each Reel is an extra post with its own time, so check that your <Link href="/accounts" className="underline">accounts</Link> have
+          enough posting times.
+        </p>
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label className="label">{topics === "audiences" ? "Candidates per pain point" : "Candidates per run"}</label>
@@ -107,16 +126,34 @@ export function SettingsForm({ playbook: p, accounts, activePainPoints }: { play
           </label>
         ))}
       </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" name="active" defaultChecked={p.active} />
-        Run on this schedule (needs an approved template)
-      </label>
+      <p className="help">
+        {p.active
+          ? "Runs on this schedule. To stop it, use “Pause playbook” at the top of the page."
+          : "Paused: nothing runs on this schedule until you start it at the top of the page."}
+      </p>
       <div className="flex items-center gap-3">
         <SubmitButton className="btn-primary" pendingText="Saving…">
           Save
         </SubmitButton>
         <Msg r={r} />
       </div>
+    </form>
+  );
+}
+
+export function DeletePlaybookButton({ id, name }: { id: string; name: string }) {
+  return (
+    <form action={deletePlaybook}>
+      <input type="hidden" name="id" value={id} />
+      <SubmitButton
+        className="btn-danger"
+        pendingText="Deleting…"
+        onClick={(e) => {
+          if (!confirm(`Delete “${name}” for good? Its settings, template and reference slides are removed. Posts it already made stay. To only stop new content, pause it instead.`)) e.preventDefault();
+        }}
+      >
+        Delete playbook
+      </SubmitButton>
     </form>
   );
 }

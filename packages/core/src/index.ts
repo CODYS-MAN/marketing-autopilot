@@ -10,3 +10,4 @@ export * from "./brandkit";
 export * from "./tiktok";
 export * from "./blog";
 export * from "./blog-page";
+export * from "./reel";

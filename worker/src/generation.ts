@@ -9,6 +9,7 @@ import {
   type PostingSlot,
   SLOT_HOLDING_STATUSES,
   type Variant,
+  type VariantKind,
   variantKindFor,
 } from "@ma/core";
 import type { CopyContext, CopyResult, Copywriter, ImageInput } from "./copywriter";
@@ -26,7 +27,7 @@ export class PermanentJobError extends Error {}
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // Claude API per-image limit for base64
 const MAX_IMAGES_TO_MODEL = 4;
 
-async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>, what: string): Promise<T> {
+export async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>, what: string): Promise<T> {
   const { data, error } = await p;
   if (error) throw new Error(`${what}: ${error.message}`);
   if (data === null) throw new PermanentJobError(`${what}: not found`);
@@ -52,7 +53,7 @@ async function loadImages(db: Db, brief: Brief): Promise<ImageInput[]> {
   return out;
 }
 
-function copyContext(brand: Brand, glossary: GlossaryTermRow[], brief: Brief, locale: string): CopyContext {
+export function copyContext(brand: Brand, glossary: GlossaryTermRow[], brief: Brief, locale: string): CopyContext {
   return {
     brand,
     glossary: glossaryForLocale(glossary, locale),
@@ -62,7 +63,7 @@ function copyContext(brand: Brand, glossary: GlossaryTermRow[], brief: Brief, lo
   };
 }
 
-function warningsOf(r: CopyResult): string[] {
+export function warningsOf(r: CopyResult): string[] {
   const w = r.issues.map((i) => i.message);
   if (r.output.notes) w.unshift(`Writer note: ${r.output.notes}`);
   return w;
@@ -70,14 +71,15 @@ function warningsOf(r: CopyResult): string[] {
 
 /**
  * The slot already given to this account by another candidate of the same playbook run.
- * Candidates are alternatives for one post, so they share its slot.
+ * Candidates are alternatives for one post, so they share its slot (their Reels share another).
  */
-async function siblingSlot(db: Db, brief: Brief, accountId: string): Promise<Date | null> {
+async function siblingSlot(db: Db, brief: Brief, accountId: string, kind: VariantKind): Promise<Date | null> {
   if (!brief.candidate_group) return null;
   const { data } = await db
     .from("variants")
     .select("scheduled_at, briefs!inner(candidate_group)")
     .eq("account_id", accountId)
+    .eq("kind", kind)
     .eq("briefs.candidate_group", brief.candidate_group)
     .neq("brief_id", brief.id)
     .not("scheduled_at", "is", null)
@@ -97,6 +99,24 @@ async function takenSlots(db: Db, accountId: string): Promise<Date[]> {
     "load taken slots",
   );
   return (rows as { scheduled_at: string }[]).map((r) => new Date(r.scheduled_at));
+}
+
+/** Where a new post goes: the slot its sibling candidates share, or else the account's next free one. */
+export async function nextSlot(db: Db, brief: Brief, account: Account, kind: VariantKind, cfg: GenerationConfig, after: Date): Promise<Date | null> {
+  const shared = await siblingSlot(db, brief, account.id, kind);
+  if (shared) return shared;
+  const [slot] = assignSlots(
+    {
+      slots: account.slots as PostingSlot[],
+      timeZone: account.timezone,
+      taken: await takenSlots(db, account.id),
+      after,
+      leadMinutes: cfg.slotLeadMinutes,
+      minGapMinutes: cfg.slotMinGapMinutes,
+    },
+    1,
+  );
+  return slot ?? null;
 }
 
 /**
@@ -139,11 +159,12 @@ export async function handleGenerateCaptions(
     if (r.issues.length) log.warn("master caption still has issues", { brief: brief.id, issues: r.issues });
   }
 
-  const existing = await must<{ account_id: string }[]>(
-    db.from("variants").select("account_id").eq("brief_id", brief.id),
+  const made = await must<{ account_id: string; kind: VariantKind }[]>(
+    db.from("variants").select("account_id, kind").eq("brief_id", brief.id),
     "load existing variants",
   );
-  const done = new Set(existing.map((v) => v.account_id));
+  // The Reel made from a carousel is an extra post, not the carousel itself.
+  const done = new Set(made.filter((v) => !(brief.media_kind === "carousel" && v.kind === "reel")).map((v) => v.account_id));
 
   // 2. One transcreation per distinct locale.
   const byLocale = new Map<string, CopyResult>();
@@ -170,33 +191,21 @@ export async function handleGenerateCaptions(
       byLocale.set(key, result);
     }
 
-    // 3. Auto-slot into the account's next free posting slot (candidates of one run share theirs).
-    const shared = await siblingSlot(db, brief, account.id);
-    const [slot] = shared
-      ? [shared]
-      : assignSlots(
-          {
-            slots: account.slots as PostingSlot[],
-            timeZone: account.timezone,
-            taken: await takenSlots(db, account.id),
-            after: now(),
-            leadMinutes: cfg.slotLeadMinutes,
-            minGapMinutes: cfg.slotMinGapMinutes,
-          },
-          1,
-        );
-    const warnings = warningsOf(result);
-    if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
-
     // Playbook briefs have slides rendered per locale; uploads post the same media everywhere.
     const media = brief.locale_media?.[locale]?.length ? brief.locale_media[locale]! : brief.media;
+    const kind = variantKindFor(media);
+
+    // 3. Auto-slot into the account's next free posting slot (candidates of one run share theirs).
+    const slot = await nextSlot(db, brief, account, kind, cfg, now());
+    const warnings = warningsOf(result);
+    if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
     const { error } = await db.from("variants").insert({
       owner_id: brief.owner_id,
       brief_id: brief.id,
       account_id: account.id,
       locale,
       platform: account.platform,
-      kind: variantKindFor(media),
+      kind,
       caption: result.output.caption,
       hashtags: result.output.hashtags,
       media,
@@ -209,7 +218,15 @@ export async function handleGenerateCaptions(
   }
 
   await db.from("briefs").update({ status: "ready", error: null }).eq("id", brief.id);
+  if (brief.reel_status === "making") await enqueueReel(db, brief);
   await audit(db, { owner_id: brief.owner_id, action: "captions_generated", entity: "brief", entity_id: brief.id });
+}
+
+async function enqueueReel(db: Db, brief: Brief): Promise<void> {
+  const { error } = await db
+    .from("jobs")
+    .insert({ owner_id: brief.owner_id, type: "make_reel", payload: { brief_id: brief.id }, max_attempts: 3, dedupe_key: `reel:${brief.id}` });
+  if (error && !error.message.includes("duplicate key")) throw new Error(`enqueue Reel: ${error.message}`);
 }
 
 /** regenerate_variant: rewrite one variant's caption with the reviewer's note. */
@@ -231,7 +248,11 @@ export async function handleRegenerateVariant(
   const ctx = copyContext(brand, glossary, brief, variant.locale);
 
   let result: CopyResult;
-  if (variant.platform === "tiktok" && brief.master) {
+  if (variant.kind === "reel" && brief.media_kind === "carousel") {
+    // The Reel made from this carousel has its own caption, written from the carousel's.
+    const master = brief.master ?? previous;
+    result = await writer.writeReel({ ...ctx, locale: variant.locale, master, note, previous });
+  } else if (variant.platform === "tiktok" && brief.master) {
     result = await writer.writeTikTok({ ...ctx, locale: variant.locale, master: brief.master, note, previous });
   } else if (isMasterLocale(variant.locale) || !brief.master) {
     const images = await loadImages(db, brief);

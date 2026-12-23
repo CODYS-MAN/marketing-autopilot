@@ -112,6 +112,8 @@ export interface Playbook {
   reference_media: PlaybookMedia[];
   target_account_ids: string[];
   candidates_per_run: number;
+  /** Also make a Reel from every carousel, for Instagram accounts. */
+  make_reels: boolean;
   run_days: number[];
   run_time: string;
   timezone: string;
@@ -267,6 +269,19 @@ export function carouselDocuments(
 // Validation
 // ---------------------------------------------------------------------------
 
+/**
+ * Does the text tell people to swipe? Fine on a carousel, but on a Reel a swipe leaves the video.
+ * "one swipe at a time" is not an instruction, so only calls to swipe count.
+ */
+export function asksToSwipe(text: string): boolean {
+  return /(^|[.!?…:]\s+|\n\s*)(keep\s+)?swip(e|ing)\b/i.test(text) || /\bswipe\s+(left|through|for|to\s+see|→|➡)/i.test(text);
+}
+
+/** Slide numbers (1-based) whose text asks people to swipe. */
+export function slidesAskingToSwipe(slides: Slide[]): number[] {
+  return slides.flatMap((s, i) => (s.fields.some((f) => asksToSwipe(plainSlideText(f.value))) ? [i + 1] : []));
+}
+
 /** Structural problems in a template Claude built (fed back to it for a fix). */
 export function validateTemplate(t: CarouselTemplate): SlideIssue[] {
   const issues: SlideIssue[] = [];
@@ -307,6 +322,8 @@ export interface SlideRules {
   maxCharsSlack?: number;
   /** Screenshot keys a screenshot field may hold (from the brand kit). */
   screenshots?: string[];
+  /** The slides also become a Reel, where a swipe leaves the video: no "swipe for more". */
+  noSwipe?: boolean;
 }
 
 export function slidesText(slides: Slide[]): string {
@@ -358,6 +375,11 @@ export function validateSlides(template: CarouselTemplate, slides: Slide[], rule
       }
     }
   });
+  if (rules.noSwipe) {
+    for (const n of slidesAskingToSwipe(slides)) {
+      issues.push({ code: "swipe", message: `Slide ${n}: don't ask people to swipe; these slides also become a Reel. Tease the next slide instead.` });
+    }
+  }
   const text = slidesText(slides);
   for (const claim of rules.bannedClaims) {
     if (containsPhrase(text, claim)) issues.push({ code: "banned_claim", message: `Contains banned claim "${claim}".` });

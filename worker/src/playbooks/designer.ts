@@ -289,9 +289,11 @@ export interface CandidatesInput {
   /** Set when the playbook takes its topics from audiences: every candidate is about this. */
   topic?: CandidateTopic;
   kit?: KitForPrompt | null;
+  /** The slides are also published as a Reel that pages through them. */
+  reels?: boolean;
 }
 
-export function candidatesRequest(input: Pick<CandidatesInput, "count" | "date" | "recent" | "topic">): string {
+export function candidatesRequest(input: Pick<CandidatesInput, "count" | "date" | "recent" | "topic" | "reels">): string {
   const n = `${input.count} candidate carousel${input.count === 1 ? "" : "s"}`;
   const ask = input.topic
     ? `Write ${n} for ${input.date}, all for this audience and this pain point:
@@ -309,12 +311,15 @@ Each candidate should make this audience feel understood: name the pain the way 
         .map((r) => `- ${r.title}: ${r.angle}`)
         .join("\n")}`
     : "";
-  return ask + recent;
+  const reels = input.reels
+    ? `\n\nEach carousel is also published as a Reel: a video that pages through the same slides, a few seconds each. Never ask people to swipe, because on a Reel that skips to someone else's video; tease the next slide instead ("Here's the plan."). Keep each slide quick to read, with the point in its headline.`
+    : "";
+  return ask + reels + recent;
 }
 
 export async function writeCandidates(call: StructuredStream, models: DesignerModels, input: CandidatesInput) {
   const first: Anthropic.MessageParam = { role: "user", content: candidatesRequest(input) };
-  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary, screenshots: input.kit ? usableScreenshotKeys(input.kit) : [] };
+  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary, screenshots: input.kit ? usableScreenshotKeys(input.kit) : [], noSwipe: input.reels };
   return validatedCall(
     call,
     {

@@ -1,9 +1,10 @@
-import { type Account, type Brief, formatInAccountTz, isInTikTokInbox, toLocalInputValue, type Variant } from "@ma/core";
+import { type Account, type Brief, formatInAccountTz, isInTikTokInbox, slidesAskingToSwipe, toLocalInputValue, type Variant } from "@ma/core";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
 import { requireBrand } from "@/lib/auth";
 import Link from "next/link";
+import { ReelSection } from "./reel-section";
 import { ApproveAllButton, PickCandidateButton, RejectSetButton, VariantCard } from "./variant-card";
 
 export default async function BriefReview({ params }: PageProps<"/review/[briefId]">) {
@@ -16,6 +17,7 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
     .select("*")
     .eq("brief_id", briefId)
     .order("locale")
+    .order("kind")
     .returns<Variant[]>();
   const { data: accounts } = await supabase.from("accounts").select("*").in("id", brief.target_account_ids).returns<Account[]>();
   const byId = new Map((accounts ?? []).map((a) => [a.id, a]));
@@ -45,14 +47,32 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
     localeMedia.length > 1 ? localeMedia.map(([locale, media]) => ({ label: locale, media })) : [{ label: null, media: brief.media }];
 
   // Short-lived signed URLs for previews (RLS: only the owner's folder).
-  const paths = [...new Set([...rows.flatMap((r) => r.media.map((m) => m.path)), ...(brief.cover_path ? [brief.cover_path] : [])])];
+  const reels = Object.entries(brief.reel_media ?? {});
+  const paths = [
+    ...new Set([
+      ...rows.flatMap((r) => r.media.map((m) => m.path)),
+      ...(brief.cover_path ? [brief.cover_path] : []),
+      ...reels.flatMap(([, r]) => [r.video, r.cover]),
+    ]),
+  ];
   const { data: signed } = paths.length
     ? await supabase.storage.from("media").createSignedUrls(paths, 3600)
     : { data: [] as { path: string | null; signedUrl: string }[] };
   const urlOf = (path: string) => signed?.find((x) => x.path === path)?.signedUrl ?? "";
 
   const list = variants ?? [];
-  const busy = brief.status === "generating" || list.some((v) => v.status === "draft" || (v.status === "publishing" && !isInTikTokInbox(v)));
+  const makingReel = brief.reel_status === "making" && brief.status !== "failed";
+  // A Reel is for Instagram, and needs a carousel post that's still in play.
+  const canHaveReel =
+    brief.media_kind === "carousel" && list.some((v) => v.kind === "carousel" && v.platform === "instagram" && v.status !== "rejected");
+  // Uploaded carousels share one video between languages.
+  const videos = [...new Map(reels.map(([, r]) => [r.video, r])).values()].map((r) => ({
+    label: reels.filter(([, x]) => x.video === r.video).map(([locale]) => locale).join(", "),
+    url: urlOf(r.video),
+    poster: urlOf(r.cover),
+    seconds: r.seconds,
+  }));
+  const busy = makingReel || brief.status === "generating" || list.some((v) => v.status === "draft" || (v.status === "publishing" && !isInTikTokInbox(v)));
   const pending = list.filter((v) => v.status === "pending_review").length;
 
   return (
@@ -135,6 +155,16 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
           </details>
         )}
       </div>
+
+      {brief.status === "ready" && (canHaveReel || videos.length > 0) && (
+        <ReelSection
+          briefId={brief.id}
+          status={brief.reel_status}
+          error={brief.reel_error}
+          swipeSlides={slidesAskingToSwipe(brief.slides ?? [])}
+          videos={videos}
+        />
+      )}
 
       {list.length === 0 && brief.status === "generating" && (
         <div className="card text-sm text-zinc-500">

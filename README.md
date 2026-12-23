@@ -32,6 +32,16 @@ draft → pending_review → approved → scheduled → publishing → published
 
 Nothing reaches `scheduled` without passing `approved`. Only the worker (service role) can move a variant into `publishing` or `published` or write publish results, so the dashboard can't post anything directly.
 
+## Reels from carousels
+
+A carousel's slides can also go out as a Reel: a vertical 1080×1920 video that pages through them, with a progress bar. Turn it on per playbook ("Also a Reel from every carousel"), or press **Make a Reel from these slides** on any carousel in the review queue. Instagram accounts only.
+
+1. After the captions, the worker (`make_reel`) renders one video per language with ffmpeg ([worker/src/render/reel.ts](worker/src/render/reel.ts)). A slide stays on screen for 2.5–5 seconds, depending on how much it says.
+2. Each Instagram account gets a second variant (`kind = 'reel'`) with its own caption, slot and stats, waiting for review like any other post. Candidates of one run share a slot per format.
+3. **Stats → Carousel or Reel?** compares the two formats, above all for slides that went out both ways on the same account.
+
+On a Reel a swipe leaves the video, so playbooks that make Reels don't ask people to swipe, and older slides that do show a warning. The videos have a silent audio track: Instagram's API can't add music from its library.
+
 ## TikTok
 
 TikTok accounts connect with TikTok Login Kit (**Accounts → Connect TikTok**). Posts go out through the Content Posting API (Direct Post):
@@ -109,7 +119,9 @@ pnpm build                # typecheck + build every package (worker bundle → w
 pnpm --filter web lint
 ```
 
-Database smoke test: 37 checks covering RLS, the status guard, publish-job triggers, Vault token access and `claim_job`. It runs as the real `authenticated` and `service_role` roles in one transaction that is rolled back:
+The tests that make a real video need ffmpeg (`brew install ffmpeg`, or `FFMPEG_PATH`) and are skipped without it.
+
+Database smoke test (on an empty local database): checks covering RLS, the status guard, publish-job triggers, Vault token access and `claim_job`. It runs as the real `authenticated` and `service_role` roles in one transaction that is rolled back:
 
 ```bash
 docker exec -i supabase_db_marketing-autopilot psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/smoke.sql

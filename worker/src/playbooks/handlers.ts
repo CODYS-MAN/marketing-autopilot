@@ -148,10 +148,18 @@ type PainPointWithAudience = { id: string; description: string; active: boolean;
 
 export async function handleGeneratePlaybookPosts(
   deps: PlaybookDeps,
-  payload: { playbook_id: string; run_key: string; pain_point_id?: string },
+  payload: { playbook_id: string; run_key: string; pain_point_id?: string; scheduled?: boolean },
 ): Promise<void> {
   const { db } = deps;
   const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
+  // Paused while this run was queued: start nothing new. A run that already has its slides is finished.
+  if (payload.scheduled && !pb.active) {
+    const begun = await must<{ id: string }[]>(db.from("briefs").select("id").eq("candidate_group", payload.run_key).limit(1), "check run");
+    if (begun.length === 0) {
+      log.info("playbook paused since the run was queued; skipping", { playbook: pb.id });
+      return;
+    }
+  }
   if (!pb.template || pb.template_status !== "approved") throw new PermanentJobError("Approve the playbook's template first");
   const template = pb.template;
   const accounts = (
@@ -161,7 +169,7 @@ export async function handleGeneratePlaybookPosts(
 
   // Topics from audiences: this job only starts one job per active pain point.
   if (pb.topic_source === "audiences" && !payload.pain_point_id) {
-    await startPainPointRuns(db, pb);
+    await startPainPointRuns(db, pb, payload.scheduled ?? false);
     return;
   }
   let topic: CandidateTopic | undefined;
@@ -208,6 +216,7 @@ export async function handleGeneratePlaybookPosts(
       recent: recent.map((r) => ({ title: r.title, angle: r.notes.split("\n")[0] ?? "" })),
       topic,
       kit,
+      reels: pb.make_reels,
     });
     if (issues.length) log.warn("candidates still have issues", { playbook: pb.id, issues });
     const rows = output.candidates.map((c) => ({
@@ -225,6 +234,8 @@ export async function handleGeneratePlaybookPosts(
       media_kind: "carousel",
       target_account_ids: accounts.map((a) => a.id),
       status: "generating",
+      // The Reel is made once the captions are written (see generation.ts).
+      ...(pb.make_reels && accounts.some((a) => a.platform === "instagram") ? { reel_status: "making" } : {}),
     }));
     briefs = await must<Brief[]>(db.from("briefs").insert(rows).select("*"), "create candidate briefs");
   }
@@ -293,7 +304,7 @@ export function painPointsToRun(ids: string[], briefs: RunBriefStatuses[]): { re
 }
 
 /** One generate_playbook_posts job per active pain point that has nothing waiting for a pick. */
-async function startPainPointRuns(db: Db, pb: Playbook): Promise<void> {
+async function startPainPointRuns(db: Db, pb: Playbook, scheduled: boolean): Promise<void> {
   const { data: points, error } = await db
     .from("pain_points")
     .select("id, description, active, audiences!inner(name, description, active)")
@@ -328,7 +339,7 @@ async function startPainPointRuns(db: Db, pb: Playbook): Promise<void> {
     const { error: jobErr } = await db.from("jobs").insert({
       owner_id: pb.owner_id,
       type: "generate_playbook_posts",
-      payload: { playbook_id: pb.id, run_key: randomUUID(), pain_point_id: id },
+      payload: { playbook_id: pb.id, run_key: randomUUID(), pain_point_id: id, scheduled },
       max_attempts: 3,
       // One live job per pain point, however many runs are started.
       dedupe_key: `playbook:${pb.id}:pain:${id}`,
@@ -413,7 +424,7 @@ export async function handleRunPlaybooks(db: Db, now: Date = new Date()): Promis
     const { error } = await db.from("jobs").insert({
       owner_id: pb.owner_id,
       type: "generate_playbook_posts",
-      payload: { playbook_id: pb.id, run_key: randomUUID() },
+      payload: { playbook_id: pb.id, run_key: randomUUID(), scheduled: true },
       max_attempts: 3,
       dedupe_key: `playbook:${pb.id}:${due}`,
     });

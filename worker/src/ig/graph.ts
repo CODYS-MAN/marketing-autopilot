@@ -41,7 +41,16 @@ export interface IgGraph {
   getContainerStatus(containerId: string, token: string): Promise<{ status_code: ContainerStatusCode; status?: string }>;
   publish(userId: string, token: string, creationId: string): Promise<string>;
   getMedia(mediaId: string, token: string): Promise<{ id: string; permalink?: string }>;
-  listRecentMedia(userId: string, token: string, limit: number): Promise<{ id: string; caption?: string; permalink?: string; timestamp?: string }[]>;
+  listRecentMedia(userId: string, token: string, limit: number): Promise<RecentMedia[]>;
+}
+
+export interface RecentMedia {
+  id: string;
+  caption?: string;
+  permalink?: string;
+  timestamp?: string;
+  /** "FEED" or "REELS" (also "STORY", "AD"). */
+  media_product_type?: string;
 }
 
 /** A post's numbers. null = Instagram didn't return it. */
@@ -350,11 +359,11 @@ export class HttpIgGraph implements IgGraph, IgStats, IgAccountInsights {
   }
 
   async listRecentMedia(userId: string, token: string, limit: number) {
-    const r = await this.request<{ data: { id: string; caption?: string; permalink?: string; timestamp?: string }[] }>(
+    const r = await this.request<{ data: RecentMedia[] }>(
       "GET",
       `/${userId}/media`,
       token,
-      { fields: "id,caption,permalink,timestamp", limit: String(limit) },
+      { fields: "id,caption,permalink,timestamp,media_product_type", limit: String(limit) },
     );
     return r.data ?? [];
   }
