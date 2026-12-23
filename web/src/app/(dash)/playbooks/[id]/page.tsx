@@ -14,7 +14,7 @@ type RunBrief = {
   status: string;
   candidate_group: string | null;
   created_at: string;
-  variants: { status: VariantStatus }[];
+  variants: { status: VariantStatus; kind: string }[];
   pain_points: { description: string } | null;
 };
 
@@ -28,7 +28,7 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
   const perPainPoint = p.topic_source === "audiences";
   const { data: briefs } = await supabase
     .from("briefs")
-    .select("id, title, status, candidate_group, created_at, variants(status), pain_points(description)")
+    .select("id, title, status, candidate_group, created_at, variants(status, kind), pain_points(description)")
     .eq("playbook_id", p.id)
     .order("created_at", { ascending: false })
     .limit(40)
@@ -46,7 +46,9 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
   const url = (path: string) => signed?.find((s) => s.path === path)?.signedUrl ?? "";
 
   const runs = new Map<string, RunBrief[]>();
-  for (const b of briefs ?? []) {
+  // A run is decided by its carousels; a Reel can be made from a rejected one too.
+  const carousels = (briefs ?? []).map((b) => ({ ...b, variants: b.variants.filter((v) => v.kind !== "reel") }));
+  for (const b of carousels) {
     const key = b.candidate_group ?? b.id;
     runs.set(key, [...(runs.get(key) ?? []), b]);
   }

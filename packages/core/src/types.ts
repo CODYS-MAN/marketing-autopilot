@@ -230,8 +230,11 @@ export interface JobPayloads {
   blog_write_article: { article_id: string };
   /** Starts the scheduled article for every blog that is due. */
   run_blog: Record<string, never>;
-  /** Turns a carousel brief's slides into a Reel per locale and adds them for review. */
-  make_reel: { brief_id: string };
+  /**
+   * Turns a carousel brief's slides into a Reel per locale and adds them for review.
+   * `requested`: a person asked for this one, so a rejected carousel is fine too.
+   */
+  make_reel: { brief_id: string; requested?: boolean };
 }
 
 export interface Job<T extends JobType = JobType> {

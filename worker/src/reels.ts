@@ -25,19 +25,23 @@ export interface ReelDeps {
   freeMemory?: () => Promise<void>;
 }
 
-/** The brief's carousel posts on Instagram that are still in play; a Reel is made for each. */
-async function carouselPosts(db: Db, briefId: string): Promise<Variant[]> {
-  return must<Variant[]>(
+/**
+ * The brief's carousel posts on Instagram that are still in play; a Reel is made for each. When a
+ * person asked for the Reel, a carousel that was rejected everywhere still counts.
+ */
+async function carouselPosts(db: Db, briefId: string, requested: boolean): Promise<Variant[]> {
+  const all = await must<Variant[]>(
     db
       .from("variants")
       .select("*")
       .eq("brief_id", briefId)
       .eq("platform", "instagram")
       .eq("kind", "carousel")
-      .neq("status", "rejected")
       .order("created_at"),
     "load carousel posts",
   );
+  const inPlay = all.filter((v) => v.status !== "rejected");
+  return inPlay.length === 0 && requested ? all : inPlay;
 }
 
 async function downloadSlides(db: Db, media: MediaItem[]): Promise<Buffer[]> {
@@ -54,15 +58,16 @@ async function downloadSlides(db: Db, media: MediaItem[]): Promise<Buffer[]> {
  * make_reel: a carousel's slides → one video per language → a Reel per Instagram account, waiting
  * for review with its own caption and slot. A retry keeps finished videos and existing Reels.
  */
-export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string }, now: () => Date = () => new Date()): Promise<void> {
+export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string; requested?: boolean }, now: () => Date = () => new Date()): Promise<void> {
   const { db } = deps;
+  const requested = payload.requested ?? false;
   const brief = await must<Brief>(db.from("briefs").select("*").eq("id", payload.brief_id).maybeSingle(), "load brief");
   if (brief.reel_status !== "making") {
     log.info("no Reel asked for; skipping", { brief: brief.id, status: brief.reel_status });
     return;
   }
   if (brief.media_kind !== "carousel") throw new PermanentJobError("Only a carousel can be turned into a Reel");
-  let posts = await carouselPosts(db, brief.id);
+  let posts = await carouselPosts(db, brief.id, requested);
   if (posts.length === 0) {
     // Usually: another candidate of the run was picked before this Reel's turn came.
     await must(db.from("briefs").update({ reel_status: null, reel_error: null }).eq("id", brief.id).select("id").single(), "clear Reel");
@@ -108,7 +113,7 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
   const glossary = await must<GlossaryTermRow[]>(db.from("glossary_terms").select("*").eq("brand_id", brand.id), "load glossary");
   const captions = new Map<string, CopyResult>();
   // Check again: making the videos takes minutes, and the carousel may have been rejected meanwhile.
-  posts = await carouselPosts(db, brief.id);
+  posts = await carouselPosts(db, brief.id, requested);
   const existing = await must<{ account_id: string }[]>(db.from("variants").select("account_id").eq("brief_id", brief.id).eq("kind", "reel"), "load Reels");
   const done = new Set(existing.map((v) => v.account_id));
   const swipe = slidesAskingToSwipe(brief.slides ?? []);
@@ -122,7 +127,8 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
       caption = await deps.writer().writeReel({ ...copyContext(brand, glossary, brief, post.locale), locale: post.locale, master });
       captions.set(post.locale, caption);
     }
-    const slot = await nextSlot(db, brief, account, "reel", deps.cfg, now());
+    // A Reel someone asked for isn't an alternative to the run's other candidates: it gets its own time.
+    const slot = await nextSlot(db, brief, account, "reel", deps.cfg, now(), { share: !requested });
     const warnings = warningsOf(caption);
     if (swipe.length) warnings.unshift(`Slide ${swipe.join(", ")} asks people to swipe. On a Reel, a swipe skips to someone else's video.`);
     if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");

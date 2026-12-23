@@ -335,8 +335,9 @@ export async function makeReel(_prev: ActionResult, form: FormData): Promise<Act
       .maybeSingle<Pick<Brief, "id" | "media_kind" | "reel_status" | "status"> & { variants: Pick<Variant, "kind" | "platform" | "status" | "media">[] }>();
     if (!brief || brief.media_kind !== "carousel") return { error: "Only a carousel can be turned into a Reel" };
     if (brief.reel_status === "making" || brief.reel_status === "ready") return { error: "This carousel already has a Reel" };
-    const posts = brief.variants.filter((v) => v.kind === "carousel" && v.platform === "instagram" && v.status !== "rejected");
-    if (posts.length === 0) return { error: "This carousel has no Instagram post any more, so there's nothing to turn into a Reel" };
+    // A rejected carousel is fine: then only the Reel is posted.
+    const posts = brief.variants.filter((v) => v.kind === "carousel" && v.platform === "instagram");
+    if (posts.length === 0) return { error: "This carousel isn't for an Instagram account, and Reels only go to Instagram" };
     if (posts.some((v) => v.media.some((m) => m.kind !== "image"))) return { error: "This carousel has a video in it; a Reel can only be made from pictures" };
     const { data: claimed, error } = await ctx.supabase
       .from("briefs")
@@ -349,7 +350,7 @@ export async function makeReel(_prev: ActionResult, form: FormData): Promise<Act
     if (!claimed) return { error: "This carousel already has a Reel" };
     const { error: jobErr } = await ctx.supabase
       .from("jobs")
-      .insert({ owner_id: ctx.user.id, type: "make_reel", payload: { brief_id: briefId }, max_attempts: 3, dedupe_key: `reel:${briefId}` });
+      .insert({ owner_id: ctx.user.id, type: "make_reel", payload: { brief_id: briefId, requested: true }, max_attempts: 3, dedupe_key: `reel:${briefId}` });
     if (jobErr && !jobErr.message.includes("duplicate key")) {
       await ctx.supabase.from("briefs").update({ reel_status: brief.reel_status }).eq("id", briefId);
       return { error: jobErr.message };

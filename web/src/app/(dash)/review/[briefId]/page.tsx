@@ -26,12 +26,13 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
   const { data: siblings } = brief.candidate_group
     ? await supabase
         .from("briefs")
-        .select("id, title, variants(status)")
+        .select("id, title, variants(status, kind)")
         .eq("candidate_group", brief.candidate_group)
         .order("created_at")
-        .returns<{ id: string; title: string; variants: { status: string }[] }[]>()
+        .returns<{ id: string; title: string; variants: { status: string; kind: string }[] }[]>()
     : { data: null };
-  const setWaiting = (siblings ?? []).some((s) => s.variants.some((v) => v.status === "pending_review"));
+  // Is the choice between the candidates still open? A Reel left to review doesn't reopen it.
+  const setWaiting = (siblings ?? []).some((s) => s.variants.some((v) => v.status === "pending_review" && v.kind !== "reel"));
   const { data: playbook } = brief.playbook_id
     ? await supabase.from("playbooks").select("id, name").eq("id", brief.playbook_id).maybeSingle()
     : { data: null };
@@ -62,9 +63,7 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
 
   const list = variants ?? [];
   const makingReel = brief.reel_status === "making" && brief.status !== "failed";
-  // A Reel is for Instagram, and needs a carousel post that's still in play.
-  const canHaveReel =
-    brief.media_kind === "carousel" && list.some((v) => v.kind === "carousel" && v.platform === "instagram" && v.status !== "rejected");
+  const igCarousels = brief.media_kind === "carousel" ? list.filter((v) => v.kind === "carousel" && v.platform === "instagram") : [];
   // Uploaded carousels share one video between languages.
   const videos = [...new Map(reels.map(([, r]) => [r.video, r])).values()].map((r) => ({
     label: reels.filter(([, x]) => x.video === r.video).map(([locale]) => locale).join(", "),
@@ -103,8 +102,8 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
           {brief.status === "failed" && <p className="mt-1 text-sm text-red-600">Generation failed: {brief.error}</p>}
         </div>
         <div className="flex flex-wrap items-start gap-2">
-          {brief.candidate_group && setWaiting && <RejectSetButton briefId={brief.id} count={siblings?.length ?? 1} />}
-          {pending > 0 && (brief.candidate_group ? <PickCandidateButton briefId={brief.id} /> : <ApproveAllButton briefId={brief.id} count={pending} />)}
+          {setWaiting && <RejectSetButton briefId={brief.id} count={siblings?.length ?? 1} />}
+          {pending > 0 && (setWaiting ? <PickCandidateButton briefId={brief.id} /> : <ApproveAllButton briefId={brief.id} count={pending} />)}
         </div>
       </div>
 
@@ -156,11 +155,12 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
         )}
       </div>
 
-      {brief.status === "ready" && (canHaveReel || videos.length > 0) && (
+      {brief.status === "ready" && (igCarousels.length > 0 || videos.length > 0) && (
         <ReelSection
           briefId={brief.id}
           status={brief.reel_status}
           error={brief.reel_error}
+          rejected={igCarousels.every((v) => v.status === "rejected")}
           swipeSlides={slidesAskingToSwipe(brief.slides ?? [])}
           videos={videos}
         />

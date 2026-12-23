@@ -325,7 +325,7 @@ async function startPainPointRuns(db: Db, pb: Playbook, scheduled: boolean): Pro
   const recent = await must<RunBriefStatuses[]>(
     db
       .from("briefs")
-      .select("pain_point_id, candidate_group, status, variants(status)")
+      .select("pain_point_id, candidate_group, status, variants(status, kind)")
       .eq("playbook_id", pb.id)
       .in("pain_point_id", points.map((p) => p.id))
       .gte("created_at", since),
@@ -368,9 +368,9 @@ async function startPainPointRuns(db: Db, pb: Playbook, scheduled: boolean): Pro
 // run_playbooks (scheduler tick, every 15 min)
 // ---------------------------------------------------------------------------
 
-type BriefWithStatuses = { candidate_group: string | null; status: string; variants: { status: string }[] };
+type BriefWithStatuses = { candidate_group: string | null; status: string; variants: { status: string; kind?: string }[] };
 
-/** Runs that still wait for the reviewer to pick a candidate. */
+/** Runs that still wait for the reviewer to pick a candidate. Reels don't count: the carousels are the choice. */
 export function openRunCount(briefs: BriefWithStatuses[]): number {
   const groups = new Map<string, BriefWithStatuses[]>();
   for (const b of briefs) {
@@ -379,7 +379,7 @@ export function openRunCount(briefs: BriefWithStatuses[]): number {
   }
   let open = 0;
   for (const list of groups.values()) {
-    const statuses = list.flatMap((b) => b.variants.map((v) => v.status));
+    const statuses = list.flatMap((b) => b.variants.filter((v) => v.kind !== "reel").map((v) => v.status));
     const picked = statuses.some((s) => ["approved", "scheduled", "publishing", "published"].includes(s));
     const waiting = list.some((b) => b.status === "generating") || statuses.some((s) => s === "pending_review" || s === "draft");
     if (!picked && waiting) open++;
@@ -409,7 +409,7 @@ export async function handleRunPlaybooks(db: Db, now: Date = new Date()): Promis
 
     const since = new Date(now.getTime() - 14 * 86_400_000).toISOString();
     const recent = await must<BriefWithStatuses[]>(
-      db.from("briefs").select("candidate_group, status, variants(status)").eq("playbook_id", pb.id).gte("created_at", since),
+      db.from("briefs").select("candidate_group, status, variants(status, kind)").eq("playbook_id", pb.id).gte("created_at", since),
       "load recent runs",
     );
     // Pain-point playbooks skip per pain point instead (see startPainPointRuns).

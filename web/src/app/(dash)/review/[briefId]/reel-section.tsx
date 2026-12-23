@@ -21,6 +21,8 @@ export function ReelSection(props: {
   briefId: string;
   status: "making" | "ready" | "failed" | null;
   error: string | null;
+  /** The carousel itself was rejected, so only the Reel would be posted. */
+  rejected: boolean;
   /** Slide numbers that ask people to swipe, which doesn't work on a Reel. */
   swipeSlides: number[];
   videos: { label: string; url: string; poster: string; seconds: number }[];
@@ -56,6 +58,9 @@ export function ReelSection(props: {
         </p>
       )}
       {props.status === "failed" && <p className="text-sm text-red-600">Couldn&rsquo;t make the Reel: {props.error}</p>}
+      {props.rejected && props.status === null && (
+        <p className="text-sm text-zinc-500">You rejected this carousel. You can still make a Reel from it: only the Reel is posted, once you approve it.</p>
+      )}
       {(props.status === null || props.status === "failed") && (
         <MakeReelForm briefId={props.briefId} label={props.status === "failed" ? "Try again" : "Make a Reel from these slides"} />
       )}

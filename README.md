@@ -34,10 +34,10 @@ Nothing reaches `scheduled` without passing `approved`. Only the worker (service
 
 ## Reels from carousels
 
-A carousel's slides can also go out as a Reel: a vertical 1080×1920 video that pages through them, with a progress bar. Turn it on per playbook ("Also a Reel from every carousel"), or press **Make a Reel from these slides** on any carousel in the review queue. Instagram accounts only.
+A carousel's slides can also go out as a Reel: a vertical 1080×1920 video that pages through them, with a progress bar. Turn it on per playbook ("Also a Reel from every carousel"), or press **Make a Reel from these slides** on any carousel in the review queue, rejected ones included (then only the Reel is posted). Instagram accounts only.
 
 1. After the captions, the worker (`make_reel`) renders one video per language with ffmpeg ([worker/src/render/reel.ts](worker/src/render/reel.ts)). A slide stays on screen for 2.5–5 seconds, depending on how much it says.
-2. Each Instagram account gets a second variant (`kind = 'reel'`) with its own caption, slot and stats, waiting for review like any other post. Candidates of one run share a slot per format.
+2. Each Instagram account gets a second variant (`kind = 'reel'`) with its own caption, slot and stats, waiting for review like any other post. Candidates of one run share a slot per format while the choice is open; a Reel made with the button gets its own.
 3. **Stats → Carousel or Reel?** compares the two formats, above all for slides that went out both ways on the same account.
 
 On a Reel a swipe leaves the video, so playbooks that make Reels don't ask people to swipe, and older slides that do show a warning. The videos have a silent audio track: Instagram's API can't add music from its library.

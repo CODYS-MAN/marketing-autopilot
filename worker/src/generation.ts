@@ -73,7 +73,7 @@ export function warningsOf(r: CopyResult): string[] {
  * The slot already given to this account by another candidate of the same playbook run.
  * Candidates are alternatives for one post, so they share its slot (their Reels share another).
  */
-async function siblingSlot(db: Db, brief: Brief, accountId: string, kind: VariantKind): Promise<Date | null> {
+async function siblingSlot(db: Db, brief: Brief, accountId: string, kind: VariantKind, after: Date): Promise<Date | null> {
   if (!brief.candidate_group) return null;
   const { data } = await db
     .from("variants")
@@ -82,7 +82,9 @@ async function siblingSlot(db: Db, brief: Brief, accountId: string, kind: Varian
     .eq("kind", kind)
     .eq("briefs.candidate_group", brief.candidate_group)
     .neq("brief_id", brief.id)
-    .not("scheduled_at", "is", null)
+    // Only while the choice is open: a slot that is approved, or past, belongs to that post alone.
+    .in("status", ["draft", "pending_review"])
+    .gt("scheduled_at", after.toISOString())
     .limit(1);
   const at = (data?.[0] as { scheduled_at?: string } | undefined)?.scheduled_at;
   return at ? new Date(at) : null;
@@ -102,8 +104,16 @@ async function takenSlots(db: Db, accountId: string): Promise<Date[]> {
 }
 
 /** Where a new post goes: the slot its sibling candidates share, or else the account's next free one. */
-export async function nextSlot(db: Db, brief: Brief, account: Account, kind: VariantKind, cfg: GenerationConfig, after: Date): Promise<Date | null> {
-  const shared = await siblingSlot(db, brief, account.id, kind);
+export async function nextSlot(
+  db: Db,
+  brief: Brief,
+  account: Account,
+  kind: VariantKind,
+  cfg: GenerationConfig,
+  after: Date,
+  { share = true }: { share?: boolean } = {},
+): Promise<Date | null> {
+  const shared = share ? await siblingSlot(db, brief, account.id, kind, after) : null;
   if (shared) return shared;
   const [slot] = assignSlots(
     {
