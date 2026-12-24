@@ -1,4 +1,5 @@
 "use client";
+import { unstable_isUnrecognizedActionError as isOldPage } from "next/navigation";
 import { useState } from "react";
 import { FilePicker } from "@/components/file-picker";
 import { Spinner } from "@/components/spinner";
@@ -178,7 +179,11 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
       const r = await createBrief({ briefId, title, notes, media, frames, coverPath, accountIds: [...selected] });
       if (r?.error) throw new Error(r.error);
     } catch (err) {
-      setError((err as Error).message);
+      setError(
+        isOldPage(err)
+          ? "The dashboard was updated while this page was open. Copy your title and notes, reload the page, and upload again."
+          : (err as Error).message,
+      );
       setBusy(null);
     }
   }
