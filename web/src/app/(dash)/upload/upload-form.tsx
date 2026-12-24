@@ -314,7 +314,7 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
       <div className="flex items-center gap-3">
         <button className="btn-primary" disabled={!files.length || !!shapeError || reading || selected.size === 0 || !!busy}>
           {busy && <Spinner />}
-          {busy ?? "Generate captions"}
+          {busy ?? "Generate captions & upload"}
         </button>
         {error && <span className="text-sm text-red-600">{error}</span>}
       </div>

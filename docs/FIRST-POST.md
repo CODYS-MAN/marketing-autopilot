@@ -148,7 +148,7 @@ Wait until the log shows `worker started`.
 
 ## Step 8: Rehearsal (dry run, nothing is posted) (5 min)
 
-1. On **Upload**, add one image, select the account and choose **Generate captions**.
+1. On **Upload**, add one image, select the account and choose **Generate captions & upload**.
 2. In Tab 2, the worker log shows the job. After about 20–60 s you'll see the variant in the **review queue**.
 3. Read and edit the caption. To avoid waiting, also change the variant's slot to a couple of minutes from now.
 4. Choose **Approve**. The status goes `approved → scheduled`.

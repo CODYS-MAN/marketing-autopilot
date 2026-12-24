@@ -107,7 +107,7 @@ First use:
 
 1. Go to **Brand kit** and create the brand (product facts, voice, banned claims, CTA, App Store link), then add glossary terms such as `Flashblock` with "never translate".
 2. Go to **Accounts**, choose **Connect Instagram**, and set each account's locale, timezone and posting times.
-3. Go to **Upload**, add media, and choose **Generate captions**. You land on the review grid for that brief.
+3. Go to **Upload**, add media, and choose **Generate captions & upload**. You land on the review grid for that brief.
 
 Instagram has to download media from a public URL. A local Supabase (`127.0.0.1`) can't be reached from Meta, so real publishing needs a hosted Supabase project, or a tunnel to the local API. To try the whole flow locally without posting, set `IG_DRY_RUN=1`.
 
