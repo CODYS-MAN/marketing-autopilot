@@ -17,9 +17,9 @@ RUN pnpm --filter worker build \
 FROM node:22-slim
 # Chromium draws the carousel slides (worker/src/render/renderer.ts). Templates load their own
 # fonts from Google Fonts; these are the fallbacks: Noto for Latin, Cyrillic and Greek text and
-# colour emoji, Liberation in place of Arial, Helvetica and Times.
+# colour emoji, Liberation in place of Arial, Helvetica and Times. ffmpeg turns slides into Reels.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends chromium fonts-noto-core fonts-noto-color-emoji fonts-liberation \
+ && apt-get install -y --no-install-recommends chromium ffmpeg fonts-noto-core fonts-noto-color-emoji fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV CHROME_PATH=/usr/bin/chromium

@@ -31,6 +31,8 @@ const EnvSchema = z.object({
   MEDIA_PROXY_SECRET: z.string().optional(),
   /** Chrome/Chromium used to render carousel slides. Default: the installed Google Chrome. */
   CHROME_PATH: z.string().optional(),
+  /** ffmpeg, which turns carousels into Reels. */
+  FFMPEG_PATH: z.string().default("ffmpeg"),
   /** "0" skips the second template pass (Claude compares its rendered template with the reference). */
   PLAYBOOK_REFINE: z.enum(["0", "1"]).default("1"),
 });

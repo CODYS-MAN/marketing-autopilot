@@ -1,13 +1,14 @@
-import type { Playbook, VariantStatus } from "@ma/core";
+import { coveredPainPoints, noPainPointsReason, type Playbook, type VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { ProgressBar } from "@/components/progress-bar";
 import { Working } from "@/components/spinner";
-import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
-import { activePainPointCount, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
-import { deletePlaybook } from "../actions";
-import { GenerateNowButton, ReferenceUploader, SettingsForm, TemplateActions } from "./forms";
+import { flattenPainPoints, kitSummary, loadAudiences, loadVisualKit, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
+import { loadRunProgress, loadTemplateProgress } from "@/lib/progress";
+import { PlaybookSwitch } from "../playbook-switch";
+import { DeletePlaybookButton, GenerateNowButton, LookProvider, LookSection, SettingsForm, TemplateActions, TemplateIntro } from "./forms";
 
 type RunBrief = {
   id: string;
@@ -15,7 +16,7 @@ type RunBrief = {
   status: string;
   candidate_group: string | null;
   created_at: string;
-  variants: { status: VariantStatus }[];
+  variants: { status: VariantStatus; kind: string }[];
   pain_points: { description: string } | null;
 };
 
@@ -25,39 +26,37 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
   const { data: p } = await supabase.from("playbooks").select("*").eq("id", id).maybeSingle<Playbook>();
   if (!p) notFound();
   const { data: accounts } = await supabase.from("accounts").select("id, handle, locale, status").order("created_at");
-  const activePainPoints = await activePainPointCount(supabase, brand.id);
+  const audiences = await loadAudiences(supabase, brand.id);
+  const kit = kitSummary(await loadVisualKit(supabase, brand));
+  const covered = coveredPainPoints(p, flattenPainPoints(audiences));
   const perPainPoint = p.topic_source === "audiences";
   const { data: briefs } = await supabase
     .from("briefs")
-    .select("id, title, status, candidate_group, created_at, variants(status), pain_points(description)")
+    .select("id, title, status, candidate_group, created_at, variants(status, kind), pain_points(description)")
     .eq("playbook_id", p.id)
     .order("created_at", { ascending: false })
     .limit(40)
     .returns<RunBrief[]>();
-  // Runs you started that the worker hasn't finished yet (no candidates to show for them yet).
-  const { count: liveRuns } = await supabase
-    .from("jobs")
-    .select("id", { count: "exact", head: true })
-    .eq("type", "generate_playbook_posts")
-    .in("status", ["queued", "running"])
-    .eq("payload->>playbook_id", p.id);
+  const locales = [...new Set((accounts ?? []).filter((a) => p.target_account_ids.includes(a.id)).map((a) => a.locale as string))];
+  const generating = (briefs ?? []).filter((b) => b.status === "generating").map((b) => b.candidate_group);
+  const [building, writing] = await Promise.all([loadTemplateProgress(supabase, p), loadRunProgress(supabase, p, { generating, locales, painPoints: covered.length })]);
 
   const paths = [...p.reference_media, ...p.template_sample].map((m) => m.path);
   const { data: signed } = paths.length ? await supabase.storage.from("media").createSignedUrls(paths, 3600) : { data: [] };
   const url = (path: string) => signed?.find((s) => s.path === path)?.signedUrl ?? "";
 
   const runs = new Map<string, RunBrief[]>();
-  for (const b of briefs ?? []) {
+  // A run is decided by its carousels; a Reel can be made from a rejected one too.
+  const carousels = (briefs ?? []).map((b) => ({ ...b, variants: b.variants.filter((v) => v.kind !== "reel") }));
+  for (const b of carousels) {
     const key = b.candidate_group ?? b.id;
     runs.set(key, [...(runs.get(key) ?? []), b]);
   }
-  const writing = (liveRuns ?? 0) > 0 || (briefs ?? []).some((b) => b.status === "generating");
-  const busy = p.template_status === "building" || writing;
   const timezones = Intl.supportedValuesOf("timeZone");
 
   return (
     <div className="space-y-6">
-      {busy && <AutoRefresh ms={5000} />}
+      {(building || writing) && <AutoRefresh ms={5000} />}
       <datalist id="timezones">
         {timezones.map((tz) => (
           <option key={tz} value={tz} />
@@ -73,80 +72,95 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
             {p.active ? `Running ${scheduleLabel(p)}` : "Paused"} · {TEMPLATE_LABEL[p.template_status]}
           </p>
         </div>
-        <form action={deletePlaybook}>
-          <input type="hidden" name="id" value={p.id} />
-          <SubmitButton className="btn-danger" pendingText="Deleting…">
-            Delete playbook
-          </SubmitButton>
-        </form>
+        <div className="flex flex-wrap items-start gap-2">
+          <PlaybookSwitch id={p.id} active={p.active} started={!!p.last_run_on} what="playbook" />
+          <DeletePlaybookButton id={p.id} name={p.name} />
+        </div>
       </div>
 
-      <section className="card space-y-3">
-        <h2 className="font-semibold">1. Reference carousel</h2>
-        <p className="text-sm text-zinc-500">The carousel whose look new posts should copy. Its wording, logos and photos are not reused.</p>
-        {p.reference_media.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto">
-            {p.reference_media.map((m) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={m.path} src={url(m.path)} alt="" className="h-48 rounded border border-zinc-200" />
-            ))}
-          </div>
-        )}
-        <ReferenceUploader playbookId={p.id} userId={user.id} count={p.reference_media.length} />
-      </section>
+      <LookProvider playbook={p}>
+        <section className="card space-y-3">
+          <h2 className="font-semibold">1. Look</h2>
+          <LookSection playbook={p} userId={user.id} kit={kit}>
+            {p.reference_media.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto">
+                {p.reference_media.map((m) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={m.path} src={url(m.path)} alt="" className="h-48 rounded border border-zinc-200" />
+                ))}
+              </div>
+            )}
+          </LookSection>
+        </section>
 
-      <section className="card space-y-4">
-        <h2 className="font-semibold">2. Brief and schedule</h2>
-        <SettingsForm playbook={p} accounts={accounts ?? []} activePainPoints={activePainPoints} />
-      </section>
+        <section className="card space-y-4">
+          <h2 className="font-semibold">2. Brief and schedule</h2>
+          <SettingsForm playbook={p} accounts={accounts ?? []} audiences={audiences} />
+        </section>
 
-      <section className="card space-y-3">
-        <h2 className="font-semibold">3. Template</h2>
-        <p className="text-sm text-zinc-500">
-          Claude studies the reference and builds a slide template, then renders a sample carousel and corrects it against the
-          reference. Approve it once; every future carousel uses it.
-        </p>
-        {p.template_status === "building" && (
-          <p className="text-sm text-zinc-600">
-            <Working>Building… this takes a few minutes. The page refreshes on its own.</Working>
-          </p>
-        )}
-        {p.template_error && (
-          <p className={`rounded p-2 text-sm ${p.template_status === "failed" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
-            {p.template_error}
-          </p>
-        )}
-        {p.template && (
-          <>
-            <p className="text-sm">
-              <span className="font-medium">Style: </span>
-              {p.template.style_summary}
+        <section className="card space-y-3">
+          <h2 className="font-semibold">3. Template</h2>
+          <TemplateIntro />
+          {p.template && p.template_status !== "building" && (p.template_look ?? "reference") !== p.look_source && (
+            <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+              This template was made from {p.look_source === "brand_kit" ? "the reference carousel" : "the brand kit"}. Rebuild it to use{" "}
+              {p.look_source === "brand_kit" ? "the brand kit" : "the reference carousel"}; until then new posts keep this look.
             </p>
-            <p className="text-xs text-zinc-500">
-              Layouts: {p.template.layouts.map((l) => `${l.name} (${l.role})`).join(", ")} · {p.template.slide_count.min}–
-              {p.template.slide_count.max} slides
+          )}
+          {building && (
+            <>
+              <ProgressBar track={building} />
+              <p className="help">You can leave this page: the template keeps building.</p>
+            </>
+          )}
+          {p.template_error && (
+            <p className={`rounded p-2 text-sm ${p.template_status === "failed" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
+              {p.template_error}
             </p>
-          </>
-        )}
-        {p.template_sample.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto">
-            {p.template_sample.map((m) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={m.path} src={url(m.path)} alt="" className="h-72 rounded border border-zinc-200" />
-            ))}
-          </div>
-        )}
-        <TemplateActions playbook={p} />
-      </section>
+          )}
+          {p.template && (
+            <>
+              <p className="text-sm">
+                <span className="font-medium">Style: </span>
+                {p.template.style_summary}
+              </p>
+              <p className="text-xs text-zinc-500">
+                Layouts: {p.template.layouts.map((l) => `${l.name} (${l.role})`).join(", ")} · {p.template.slide_count.min}–
+                {p.template.slide_count.max} slides
+              </p>
+            </>
+          )}
+          {p.template_sample.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto">
+              {p.template_sample.map((m) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={m.path} src={url(m.path)} alt="" className="h-72 rounded border border-zinc-200" />
+              ))}
+            </div>
+          )}
+          <TemplateActions playbook={p} kitReady={kit !== null} />
+        </section>
+      </LookProvider>
 
       <section className="card space-y-3">
         <h2 className="font-semibold">4. Runs</h2>
         <p className="text-sm text-zinc-500">
-          {perPainPoint ? (
+          {perPainPoint && covered.length === 0 ? (
+            noPainPointsReason(p)
+          ) : perPainPoint ? (
             <>
-              Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"} for every active pain
-              point on the <Link href="/audiences" className="underline">Audiences</Link> page ({activePainPoints} now), with
-              captions for every account and language. Pick one per pain point in the review queue, or click &ldquo;None of
+              Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"}{" "}
+              {p.topic_scope === "pain_point" ? (
+                <>
+                  about &ldquo;{covered[0]!.description}&rdquo; ({covered[0]!.audiences.name})
+                </>
+              ) : (
+                <>
+                  for every active pain point {p.topic_scope === "audience" ? "of the audience chosen in step 2" : "of every active audience"} (
+                  {covered.length} now)
+                </>
+              )}
+              , with captions for every account and language. Pick one per pain point in the review queue, or click &ldquo;None of
               these&rdquo;. A pain point whose candidates still wait for you is skipped.
             </>
           ) : (
@@ -157,11 +171,15 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
           )}
         </p>
         {p.last_error && <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">{p.last_error}</p>}
-        <GenerateNowButton playbook={p} />
+        {!p.active && (
+          <p className="text-sm text-zinc-500">The playbook is paused. You can still make one set of candidates by hand.</p>
+        )}
+        <GenerateNowButton playbook={p} writing={!!writing} />
         {writing && (
-          <p className="text-sm text-zinc-600">
-            <Working>Writing candidates… they appear below and in the review queue. This page refreshes on its own.</Working>
-          </p>
+          <>
+            <ProgressBar track={writing} />
+            <p className="help">You can leave this page. Finished candidates appear below and in the review queue.</p>
+          </>
         )}
         {runs.size > 0 && (
           <div className="divide-y divide-zinc-100 rounded border border-zinc-200">

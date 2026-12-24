@@ -1,4 +1,5 @@
 import type { Slide } from "./playbook";
+import type { JobProgress } from "./progress";
 import type { PostingSlot } from "./slotting";
 import type { VariantStatus } from "./status";
 
@@ -138,7 +139,21 @@ export interface Brief {
   frames: MediaItem[];
   /** Reels: the cover image (one of the frames, or an uploaded image). null = Instagram's default. */
   cover_path: string | null;
+  /** Carousels: the Reel made from the slides (null = none asked for). See reel.ts. */
+  reel_status: "making" | "ready" | "failed" | null;
+  reel_error: string | null;
+  /** The finished Reel per locale. */
+  reel_media: Record<string, ReelFiles>;
+  /** The videos were deleted from storage because every post using them is out. */
+  videos_deleted_at: string | null;
   created_at: string;
+}
+
+/** A Reel made from a carousel: paths in the media bucket. */
+export interface ReelFiles {
+  video: string;
+  cover: string;
+  seconds: number;
 }
 
 export type VariantKind = "image" | "carousel" | "reel";
@@ -187,7 +202,8 @@ export type JobType =
   | "refresh_tiktok_tokens"
   | "blog_find_topics"
   | "blog_write_article"
-  | "run_blog";
+  | "run_blog"
+  | "make_reel";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -200,7 +216,8 @@ export interface JobPayloads {
    * takes its topics from audiences, the job without pain_point_id starts one job per active
    * pain point (each with its own run_key).
    */
-  generate_playbook_posts: { playbook_id: string; run_key: string; pain_point_id?: string };
+  /** `scheduled`: started by the schedule, so pausing the playbook cancels it while it's queued. */
+  generate_playbook_posts: { playbook_id: string; run_key: string; pain_point_id?: string; scheduled?: boolean };
   run_playbooks: Record<string, never>;
   /** Reads views, likes, … of recently published posts from Instagram into post_stats. */
   sync_post_stats: Record<string, never>;
@@ -216,6 +233,11 @@ export interface JobPayloads {
   blog_write_article: { article_id: string };
   /** Starts the scheduled article for every blog that is due. */
   run_blog: Record<string, never>;
+  /**
+   * Turns a carousel brief's slides into a Reel per locale and adds them for review.
+   * `requested`: a person asked for this one, so a rejected carousel is fine too.
+   */
+  make_reel: { brief_id: string; requested?: boolean };
 }
 
 export interface Job<T extends JobType = JobType> {
@@ -231,6 +253,8 @@ export interface Job<T extends JobType = JobType> {
   locked_by: string | null;
   last_error: string | null;
   dedupe_key: string | null;
+  /** Set by the worker while a long job runs. */
+  progress: JobProgress | null;
   created_at: string;
 }
 

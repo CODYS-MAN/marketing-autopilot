@@ -15,6 +15,7 @@ export interface CalendarItem {
   label: string;
   handle: string;
   locale: string;
+  reel: boolean;
   permalink: string | null;
   caption: string;
 }
@@ -84,7 +85,7 @@ export function CalendarView({ year, month, items }: { year: number; month: numb
                     className="flex items-center gap-1 truncate rounded px-1 text-xs hover:bg-zinc-100"
                   >
                     <span className={`h-2 w-2 shrink-0 rounded-full ${DOT[it.status] ?? "bg-zinc-400"}`} />
-                    {new Date(it.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} @{it.handle}
+                    {new Date(it.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} {it.reel && "Reel "}@{it.handle}
                     <span className="text-zinc-400">{it.locale}</span>
                   </Link>
                 ))}

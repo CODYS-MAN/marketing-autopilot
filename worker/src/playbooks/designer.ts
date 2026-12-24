@@ -89,7 +89,7 @@ async function validatedCall<T extends z.ZodType>(
 }
 
 // ---------------------------------------------------------------------------
-// Template from a reference carousel
+// Template from a reference carousel, or from the brand kit and a design prompt
 // ---------------------------------------------------------------------------
 
 /** How a template may use images and fonts: only CSS without a kit, only kit assets with one. */
@@ -113,8 +113,23 @@ function kitBlock(kit: KitForPrompt | null | undefined): string {
   return hasVisualKit(kit) ? `\n${visualKitPrompt(kit)}\n\n${VISUAL_KIT_RULES}\n` : "";
 }
 
-export function templateSystemPrompt(brand: BrandFacts, kit?: KitForPrompt | null): string {
-  return `You are a senior social media designer. You turn a reference Instagram carousel into a reusable HTML/CSS slide template for ${brand.name}, so new carousels can be made in the same visual style every day. A human approves the template before it is used.
+/** How to design without a carousel to copy. */
+const DESIGN_FROM_KIT = `<design_direction>
+There is no reference carousel: you design the look yourself, from the brand kit and the design prompt in the request. The design prompt says what the slides should look and feel like. The brand kit decides which colors, fonts, logos and images exist, and wins where the two disagree.
+- Commit to one clear visual idea that runs through every layout (a way of using the main color, a type treatment, a recurring shape, a way of framing the app screens). Avoid the generic look: a centered headline and a paragraph on a flat background.
+- People read this on a phone, at about a third of its size. The kit's text sizes are often meant for app screens: keep their proportions, weights and spacing, but scale them up. No headline under 72px, and nothing people need to read under 32px.
+- One dominant element per slide, margins of at least 72px, and one grid that all layouts share, so swiping feels like one piece.
+- The hook must stop the scroll and look bolder than the slides after it. Give the body layouts different structures (a big statement, a list or steps, a comparison, an app screen), not one structure with small changes. The cta makes the next step obvious.
+- If the kit has app screenshots, at least one layout shows one large enough to recognise, in a device mockup if the kit has one.
+- Every decoration has a job. Leave out shapes, gradients and icons that only fill space.
+</design_direction>`;
+
+export function templateSystemPrompt(brand: BrandFacts, kit?: KitForPrompt | null, fromKit = false): string {
+  return `You are a senior social media designer. ${
+    fromKit
+      ? `You design a reusable HTML/CSS slide template for Instagram carousels for ${brand.name}, from its brand kit and a design prompt, so new carousels can be made in the same visual style every day.`
+      : `You turn a reference Instagram carousel into a reusable HTML/CSS slide template for ${brand.name}, so new carousels can be made in the same visual style every day.`
+  } A human approves the template before it is used.
 
 ${brandBlock(brand)}
 
@@ -122,16 +137,20 @@ ${brandBlock(brand)}
 - Every slide is the element <div class="slide">, exactly ${SLIDE_WIDTH}×${SLIDE_HEIGHT} px (Instagram 4:5). A layout's "html" is the inner HTML of that div. Put all styling in "css"; you may style .slide itself.
 - Text reaches a slide only through {{field}} placeholders. Make each placeholder the only content of its own element, e.g. <h1 class="title">{{headline}}</h1>. That element is the text box: give it a fixed width and a fixed or maximum height. The renderer shrinks a box's font size (down to 70%) until the text fits, and flags text that still doesn't.
 - Built-in placeholders, usable in any layout: ${BUILTIN_PLACEHOLDERS.map((p) => `{{${p}}}`).join(", ")} ({{handle}} renders as @handle).
-- Writers can wrap words in [[double brackets]] to emphasise them; they render as <span class="hl">…</span>. Style .hl to match how the reference emphasises words (colour, marker background, underline, weight).
+- Writers can wrap words in [[double brackets]] to emphasise them; they render as <span class="hl">…</span>. Style .hl ${fromKit ? "as a clear emphasis that suits the design" : "to match how the reference emphasises words"} (colour, marker background, underline, weight).
 ${assetContract(kit)}
-- 3–6 layouts: at least one "hook" (first slide), one "body" (middle slides) and one "cta" (last slide). Mirror the kinds of slides the reference uses (e.g. numbered tip, list, quote, before/after, big statement).
+- 3–6 layouts: at least one "hook" (first slide), one "body" (middle slides) and one "cta" (last slide). ${fromKit ? "Choose the kinds of slides the playbook brief needs" : "Mirror the kinds of slides the reference uses"} (e.g. numbered tip, list, quote, before/after, big statement).
 - Field max_chars: how many characters fit at the designed font size. Calibrate them honestly; writers will be held to them.
-- slide_count: based on the reference's length, between 2 and ${CAROUSEL_MAX_SLIDES}.
+- slide_count: ${fromKit ? "what the playbook brief needs (5–7 suits most)" : "based on the reference's length"}, between 2 and ${CAROUSEL_MAX_SLIDES}.
 - sample_slides: one complete example carousel for ${brand.name} that follows the playbook brief and shows off the layouts.${hasVisualKit(kit) ? " Screenshot fields hold a screenshot key from the brand kit." : ""}
 </template_contract>
 ${kitBlock(kit)}
 
-<matching>
+${fromKit ? DESIGN_FROM_KIT : matchingBlock(kit)}`;
+}
+
+function matchingBlock(kit?: KitForPrompt | null): string {
+  return `<matching>
 ${hasVisualKit(kit) ? "Where the reference and the brand kit disagree (colors, fonts, logo), the brand kit wins: take the reference's layout, rhythm and hierarchy, in the brand's colors, fonts and assets.\n" : ""}Match the reference's look closely: background colours or gradients, typography (typefaces, weights, sizes, case, letter-spacing, line-height), alignment, margins and grid, how emphasis is drawn, slide numbers or progress markers, where the handle or branding sits, and decorative elements. Base every choice on the reference; where it shows nothing, stay simple and consistent with what it does show. Do not copy the reference's words, logos, photos, people or brand names; all text comes from fields.
 </matching>`;
 }
@@ -139,7 +158,10 @@ ${hasVisualKit(kit) ? "Where the reference and the brand kit disagree (colors, f
 export interface TemplateBuildInput {
   brand: BrandFacts;
   playbookPrompt: string;
+  /** The carousel to copy; empty when the look comes from the brand kit. */
   references: ImageRef[];
+  /** Set (possibly empty) when the look comes from the brand kit instead of a reference. */
+  designPrompt?: string;
   note?: string | null;
   previous?: CarouselTemplate | null;
   /** The brand's visual kit, and images Claude should see from it (logos, references, layout previews). */
@@ -157,7 +179,12 @@ function checkBuild(out: TemplateBuildOutput, brand: BrandFacts, kit?: KitForPro
   }));
 }
 
+function designPromptBlock(input: TemplateBuildInput): string {
+  return input.designPrompt === undefined ? "" : `\n<design_prompt>\n${input.designPrompt || "(none: use your own judgement, guided by the brand kit)"}\n</design_prompt>\n`;
+}
+
 export async function buildTemplate(call: StructuredStream, models: DesignerModels, input: TemplateBuildInput) {
+  const fromKit = input.designPrompt !== undefined;
   const content: Anthropic.ContentBlockParam[] = [];
   for (const r of input.references) {
     content.push({ type: "text", text: r.label }, r.block);
@@ -165,8 +192,12 @@ export async function buildTemplate(call: StructuredStream, models: DesignerMode
   for (const r of input.kitImages ?? []) content.push({ type: "text", text: r.label }, r.block);
   content.push({
     type: "text",
-    text: `The images above are the reference carousel, in order (${input.references.length} slides).
-
+    text: `${
+      fromKit
+        ? `${input.kitImages?.length ? "The images above are from the brand kit. " : ""}Design the look from the brand kit and this design prompt.`
+        : `The images above are the reference carousel, in order (${input.references.length} slides).`
+    }
+${designPromptBlock(input)}
 <playbook_brief>
 ${input.playbookPrompt || "(none)"}
 </playbook_brief>
@@ -177,7 +208,7 @@ Build the template and the sample carousel.`,
   });
   return validatedCall(
     call,
-    { model: models.master, system: templateSystemPrompt(input.brand, input.kit), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
+    { model: models.master, system: templateSystemPrompt(input.brand, input.kit, fromKit), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
     (out) => checkBuild(out, input.brand, input.kit),
   );
 }
@@ -191,7 +222,8 @@ export interface TemplateRefineInput extends TemplateBuildInput {
 
 /** Second pass: Claude sees its template rendered next to the reference and corrects it. */
 export async function refineTemplate(call: StructuredStream, models: DesignerModels, input: TemplateRefineInput) {
-  const content: Anthropic.ContentBlockParam[] = [{ type: "text", text: "Reference carousel:" }];
+  const fromKit = input.designPrompt !== undefined;
+  const content: Anthropic.ContentBlockParam[] = fromKit ? [] : [{ type: "text", text: "Reference carousel:" }];
   for (const r of input.references) content.push({ type: "text", text: r.label }, r.block);
   for (const r of input.kitImages ?? []) content.push({ type: "text", text: r.label }, r.block);
   content.push({ type: "text", text: "Your template, rendered by headless Chrome with your sample slides:" });
@@ -203,16 +235,20 @@ export async function refineTemplate(call: StructuredStream, models: DesignerMod
 ${JSON.stringify(input.current)}
 </current_output>
 ${overflow.length ? `\nText that did not fit even after shrinking: ${overflow.map((o) => `slide ${o.slide}: ${o.fields.join(", ")}`).join("; ")}.` : ""}
-<playbook_brief>
+${designPromptBlock(input)}<playbook_brief>
 ${input.playbookPrompt || "(none)"}
 </playbook_brief>
 ${input.note ? `<reviewer_note>${input.note}</reviewer_note>` : ""}
 
-Compare your rendered slides with the reference, slide by slide: layout and spacing, font sizes and weights, colours, alignment, emphasis, decorations, and anything cut off or overflowing. Fix every visible difference in the template (adjust max_chars if boxes are smaller or larger than you assumed), and return the complete corrected template and sample slides.`,
+${
+      fromKit
+        ? "Look at your rendered slides the way a strict art director would, at phone size. Check each one against the design prompt, the brand kit and the design direction: is the idea clear and carried through every slide, is the hook bold enough, is anything small, cramped, empty, misaligned, hard to read, cut off or overflowing, are screenshots and logos placed cleanly? Fix every weakness in the template"
+        : "Compare your rendered slides with the reference, slide by slide: layout and spacing, font sizes and weights, colours, alignment, emphasis, decorations, and anything cut off or overflowing. Fix every visible difference in the template"
+    } (adjust max_chars if boxes are smaller or larger than you assumed), and return the complete corrected template and sample slides.`,
   });
   return validatedCall(
     call,
-    { model: models.master, system: templateSystemPrompt(input.brand, input.kit), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
+    { model: models.master, system: templateSystemPrompt(input.brand, input.kit, fromKit), first: { role: "user", content }, schema: TemplateBuildOutputSchema, effort: "high" },
     (out) => checkBuild(out, input.brand, input.kit),
   );
 }
@@ -289,9 +325,11 @@ export interface CandidatesInput {
   /** Set when the playbook takes its topics from audiences: every candidate is about this. */
   topic?: CandidateTopic;
   kit?: KitForPrompt | null;
+  /** The slides are also published as a Reel that pages through them. */
+  reels?: boolean;
 }
 
-export function candidatesRequest(input: Pick<CandidatesInput, "count" | "date" | "recent" | "topic">): string {
+export function candidatesRequest(input: Pick<CandidatesInput, "count" | "date" | "recent" | "topic" | "reels">): string {
   const n = `${input.count} candidate carousel${input.count === 1 ? "" : "s"}`;
   const ask = input.topic
     ? `Write ${n} for ${input.date}, all for this audience and this pain point:
@@ -309,12 +347,15 @@ Each candidate should make this audience feel understood: name the pain the way 
         .map((r) => `- ${r.title}: ${r.angle}`)
         .join("\n")}`
     : "";
-  return ask + recent;
+  const reels = input.reels
+    ? `\n\nEach carousel is also published as a Reel: a video that pages through the same slides, a few seconds each. Never ask people to swipe, because on a Reel that skips to someone else's video; tease the next slide instead ("Here's the plan."). Keep each slide quick to read, with the point in its headline.`
+    : "";
+  return ask + reels + recent;
 }
 
 export async function writeCandidates(call: StructuredStream, models: DesignerModels, input: CandidatesInput) {
   const first: Anthropic.MessageParam = { role: "user", content: candidatesRequest(input) };
-  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary, screenshots: input.kit ? usableScreenshotKeys(input.kit) : [] };
+  const rules = { bannedClaims: input.brand.banned_claims, glossary: input.glossary, screenshots: input.kit ? usableScreenshotKeys(input.kit) : [], noSwipe: input.reels };
   return validatedCall(
     call,
     {

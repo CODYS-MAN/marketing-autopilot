@@ -3,14 +3,17 @@ import type { JobPayloads } from "@ma/core";
 import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
 import { anthropicStructuredStream, anthropicWebResearch, type StructuredStream, type WebResearch } from "./claude";
 import { anthropicStructuredCall, Copywriter, ModelRefusalError } from "./copywriter";
+import { deletePublishedVideos } from "./cleanup";
 import { createDb } from "./db";
 import { loadEnv } from "./env";
 import { handleGenerateCaptions, handleRegenerateVariant, markGenerationFailed, PermanentJobError } from "./generation";
 import { HttpIgGraph } from "./ig/graph";
-import { runLoop } from "./jobs";
+import { progressReporter, runLoop } from "./jobs";
 import { log } from "./log";
 import { handleBuildTemplate, handleGeneratePlaybookPosts, handleRunPlaybooks, markPlaybookJobFailed, type PlaybookDeps } from "./playbooks/handlers";
 import { handlePublishVariant } from "./publishing";
+import { handleMakeReel, markReelFailed, type ReelDeps } from "./reels";
+import { FfmpegReelMaker } from "./render/reel";
 import { ChromeSlideRenderer } from "./render/renderer";
 import { handleSyncAccountStats, handleSyncPostStats } from "./stats";
 import { handleRefreshIgTokens } from "./tokens";
@@ -61,6 +64,13 @@ function getWriter(): Copywriter {
   });
   return writer;
 }
+const reelDeps: ReelDeps = {
+  db,
+  maker: new FfmpegReelMaker(env.FFMPEG_PATH),
+  writer: getWriter,
+  cfg: { slotLeadMinutes: env.SLOT_LEAD_MINUTES, slotMinGapMinutes: env.SLOT_MIN_GAP_MINUTES },
+  freeMemory: () => renderer.close(),
+};
 
 const controller = new AbortController();
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
@@ -78,6 +88,7 @@ await runLoop(db, {
   onGiveUp: async (job, message) => {
     await markGenerationFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markPlaybookJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markReelFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
@@ -106,8 +117,10 @@ await runLoop(db, {
         job.payload as JobPayloads["publish_variant"],
         ctx,
       ),
-    build_template: (job) => handleBuildTemplate(playbookDeps, job.payload as JobPayloads["build_template"]),
-    generate_playbook_posts: (job) => handleGeneratePlaybookPosts(playbookDeps, job.payload as JobPayloads["generate_playbook_posts"]),
+    build_template: (job) => handleBuildTemplate(playbookDeps, job.payload as JobPayloads["build_template"], progressReporter(db, job)),
+    generate_playbook_posts: (job) =>
+      handleGeneratePlaybookPosts(playbookDeps, job.payload as JobPayloads["generate_playbook_posts"], progressReporter(db, job)),
+    make_reel: (job) => handleMakeReel(reelDeps, job.payload as JobPayloads["make_reel"]),
     run_playbooks: async () => {
       const r = await handleRunPlaybooks(db);
       if (r.started || r.skipped) log.info("playbook runs", r);
@@ -128,7 +141,14 @@ await runLoop(db, {
       if (!tiktokApi) return;
       log.info("TikTok tokens checked", await handleRefreshTikTokTokens(db, tiktokApi));
     },
+    // Every 6 hours: tidy up, then collect stats.
     sync_post_stats: async () => {
+      try {
+        const d = await deletePublishedVideos(db);
+        if (d.briefs) log.info("published videos deleted", d);
+      } catch (e) {
+        log.error("deleting published videos failed", { error: (e as Error).message });
+      }
       const r = await handleSyncPostStats(db, graph);
       log.info("post stats synced", { ...r });
       const a = await handleSyncAccountStats(db, graph);

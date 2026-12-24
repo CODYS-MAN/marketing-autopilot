@@ -5,6 +5,7 @@ import { LinkPending } from "@/components/link-pending";
 import { Working } from "@/components/spinner";
 import { requireBrand } from "@/lib/auth";
 import { AudienceCard } from "./audience";
+import { FormatsCard } from "./formats";
 import { RefreshStatsButton } from "./refresh-button";
 
 const METRICS = [
@@ -32,6 +33,7 @@ type Post = {
   brief_id: string;
   account_id: string;
   locale: string;
+  platform: string;
   kind: string;
   caption: string;
   permalink: string | null;
@@ -51,7 +53,7 @@ async function loadPosts(supabase: Supabase, period: string, account: string) {
   let q = supabase
     .from("variants")
     .select(
-      "id, brief_id, account_id, locale, kind, caption, permalink, published_at, media, cover_path, briefs(title, playbooks(name), pain_points(description, audiences(name)))",
+      "id, brief_id, account_id, locale, platform, kind, caption, permalink, published_at, media, cover_path, briefs(title, playbooks(name), pain_points(description, audiences(name)))",
     )
     .eq("status", "published");
   if (period !== "all") q = q.gte("published_at", new Date(Date.now() - Number(period) * 86_400_000).toISOString());
@@ -198,6 +200,18 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
         ))}
       </div>
 
+      <FormatsCard
+        posts={posts
+          .filter((p) => p.platform === "instagram")
+          .map((p) => ({
+            briefId: p.brief_id,
+            accountId: p.account_id,
+            kind: p.kind,
+            views: statsOf.get(p.id)?.views ?? null,
+            reach: statsOf.get(p.id)?.reach ?? null,
+          }))}
+      />
+
       {rows.length === 0 ? (
         <div className="card text-sm text-zinc-500">No posts published in this period.</div>
       ) : (
@@ -252,7 +266,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
                           <div className="truncate font-medium">{p.briefs?.title || p.caption.split("\n")[0] || "Untitled"}</div>
                           <div className="truncate text-xs text-zinc-500">{topic}</div>
                           <div className="text-xs text-zinc-400">
-                            @{a?.handle ?? "?"} · {p.locale}
+                            @{a?.handle ?? "?"} · {p.locale} · {p.platform === "instagram" && p.kind === "reel" ? "Reel" : p.kind === "reel" ? "video" : p.kind}
                           </div>
                         </div>
                       </Link>

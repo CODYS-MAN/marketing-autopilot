@@ -175,8 +175,25 @@ select pg_temp.expect_error($$insert into pain_points (brand_id, audience_id, de
   select (select v from ids where k = 'brand_b'), (select v from ids where k = 'audience'), 'x'$$, 'a pain point cannot hang off another workspace''s audience');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 select pg_temp.expect_error($$insert into playbooks (brand_id, name, topic_source) select v, 'x', 'nonsense' from ids where k = 'brand'$$, 'unknown topic source rejected');
+-- A playbook can be narrowed to one audience or pain point of its own workspace.
+insert into playbooks (brand_id, name, topic_source, topic_scope, audience_id, pain_point_id)
+  select (select v from ids where k = 'brand'), 'Narrowed', 'audiences', 'pain_point', p.audience_id, p.id from pain_points p;
+select pg_temp.check((select count(*) from playbooks where name = 'Narrowed' and pain_point_id is not null) = 1, 'a playbook can cover one pain point');
+select pg_temp.expect_error($$update playbooks set topic_scope = 'nonsense' where name = 'Narrowed'$$, 'unknown topic scope rejected');
+-- The look: members choose where it comes from, the worker records what a template was made from.
+update playbooks set look_source = 'brand_kit', design_prompt = 'Huge headlines' where name = 'Narrowed';
+select pg_temp.check((select look_source from playbooks where name = 'Narrowed') = 'brand_kit', 'a playbook can take its look from the brand kit');
+select pg_temp.expect_error($$update playbooks set look_source = 'nonsense' where name = 'Narrowed'$$, 'unknown look source rejected');
+select pg_temp.expect_error($$update playbooks set template_look = 'brand_kit' where name = 'Narrowed'$$, 'members cannot set what a template was made from');
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.expect_error($$insert into playbooks (brand_id, name, topic_scope, audience_id)
+  select (select v from ids where k = 'brand_b'), 'x', 'audience', (select v from ids where k = 'audience')$$, 'a playbook cannot cover another workspace''s audience');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 delete from audiences;
 select pg_temp.check((select count(*) from pain_points) = 0, 'deleting an audience deletes its pain points');
+select pg_temp.check((select topic_scope = 'pain_point' and audience_id is null and pain_point_id is null and brand_id is not null
+  from playbooks where name = 'Narrowed'), 'a playbook whose pain point was deleted keeps its scope, so it covers nothing');
+delete from playbooks where name = 'Narrowed';
 
 -- Disconnecting keeps the account and its posts; members cannot delete accounts.
 select pg_temp.as_service();

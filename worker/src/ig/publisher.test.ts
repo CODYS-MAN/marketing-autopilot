@@ -230,6 +230,20 @@ describe("publishToInstagram", () => {
     expect(graph.publish).not.toHaveBeenCalled();
   });
 
+  it("doesn't mistake a Reel for the carousel with the same caption when recovering", async () => {
+    const caption = "Learn faster\n\n#study #focus";
+    const recent = [
+      { id: "reel", caption, permalink: "https://instagram.com/reel/r", media_product_type: "REELS" },
+      { id: "feed", caption, permalink: "https://instagram.com/p/f", media_product_type: "FEED" },
+    ];
+    const recover = async (kind: "reel" | "carousel") => {
+      const { graph } = fakeGraph({ statuses: { c7: ["PUBLISHED"] }, recent });
+      return publishToInstagram({ ...base, kind, containerId: "c7" }, deps(graph).d);
+    };
+    expect(await recover("reel")).toMatchObject({ type: "published", mediaId: "reel" });
+    expect(await recover("carousel")).toMatchObject({ type: "published", mediaId: "feed" });
+  });
+
   it("maps an invalid token to failed + needsReauth", async () => {
     const { graph } = fakeGraph({ createError: new GraphApiError("Error validating access token", 400, 190) });
     const { d } = deps(graph);

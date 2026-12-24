@@ -146,7 +146,9 @@ async function createContainer(deps: PublishDeps, input: PublishInput, caption: 
 async function recoverPublished(deps: PublishDeps, input: PublishInput, caption: string): Promise<PublishOutcome> {
   try {
     const recent = await deps.graph.listRecentMedia(input.igUserId, input.token, 10);
-    const match = recent.find((m) => (m.caption ?? "").trim() === caption.trim());
+    // A carousel and the Reel made from it can share a caption, so the format has to match too.
+    const sameFormat = (type?: string) => !type || (type === "REELS") === (input.kind === "reel");
+    const match = recent.find((m) => (m.caption ?? "").trim() === caption.trim() && sameFormat(m.media_product_type));
     return { type: "published", mediaId: match?.id ?? null, permalink: match?.permalink ?? null, recovered: true };
   } catch {
     return { type: "published", mediaId: null, permalink: null, recovered: true };

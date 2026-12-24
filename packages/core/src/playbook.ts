@@ -100,6 +100,10 @@ export interface PlaybookMedia {
 
 /** Where a playbook's topics come from: its own brief, or one set per active pain point. */
 export type TopicSource = "brief" | "audiences";
+/** Where a template's look comes from: a carousel to copy, or the brand kit with a design prompt. */
+export type LookSource = "reference" | "brand_kit";
+/** Which pain points a playbook with topics from audiences covers. */
+export type TopicScope = "all" | "audience" | "pain_point";
 
 export interface Playbook {
   id: string;
@@ -109,14 +113,25 @@ export interface Playbook {
   format: "carousel";
   prompt: string;
   topic_source: TopicSource;
+  topic_scope: TopicScope;
+  /** Null with scope "audience" or "pain_point" means the chosen one was deleted. */
+  audience_id: string | null;
+  pain_point_id: string | null;
+  look_source: LookSource;
   reference_media: PlaybookMedia[];
+  /** With look_source "brand_kit": what the slides should look and feel like, in plain words. */
+  design_prompt: string;
   target_account_ids: string[];
   candidates_per_run: number;
+  /** Also make a Reel from every carousel, for Instagram accounts. */
+  make_reels: boolean;
   run_days: number[];
   run_time: string;
   timezone: string;
   active: boolean;
   template: CarouselTemplate | null;
+  /** What the current template was built from; null means a reference (templates from before this existed). */
+  template_look: LookSource | null;
   template_status: TemplateStatus;
   template_error: string | null;
   template_note: string | null;
@@ -145,6 +160,32 @@ export interface PainPoint {
   active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export type TopicChoice = Pick<Playbook, "topic_scope" | "audience_id" | "pain_point_id">;
+type PointInAudience = Pick<PainPoint, "id" | "audience_id" | "active"> & { audiences: Pick<Audience, "active"> };
+
+/** The pain points a run writes for: the active ones of active audiences that the playbook covers. */
+export function coveredPainPoints<T extends PointInAudience>(choice: TopicChoice, points: T[]): T[] {
+  const active = points.filter((p) => p.active && p.audiences.active);
+  if (choice.topic_scope === "pain_point") return active.filter((p) => p.id === choice.pain_point_id);
+  if (choice.topic_scope === "audience") return active.filter((p) => p.audience_id === choice.audience_id);
+  return active;
+}
+
+/** Why a playbook covers no pain point right now, and what to do about it. */
+export function noPainPointsReason(choice: TopicChoice): string {
+  if (choice.topic_scope === "pain_point") {
+    return choice.pain_point_id
+      ? "This playbook's pain point is paused. Activate it (and its audience) on the Audiences page, or pick another one in step 2."
+      : "The pain point this playbook wrote for was deleted. Pick another one in step 2.";
+  }
+  if (choice.topic_scope === "audience") {
+    return choice.audience_id
+      ? "This playbook's audience is paused or has no active pain points. Change that on the Audiences page, or pick another audience in step 2."
+      : "The audience this playbook wrote for was deleted. Pick another one in step 2.";
+  }
+  return "No active pain points. Add some on the Audiences page, or switch this playbook's topics back to its brief.";
 }
 
 /** What a set of candidates is about when the playbook takes its topics from audiences. */
@@ -267,6 +308,19 @@ export function carouselDocuments(
 // Validation
 // ---------------------------------------------------------------------------
 
+/**
+ * Does the text tell people to swipe? Fine on a carousel, but on a Reel a swipe leaves the video.
+ * "one swipe at a time" is not an instruction, so only calls to swipe count.
+ */
+export function asksToSwipe(text: string): boolean {
+  return /(^|[.!?…:]\s+|\n\s*)(keep\s+)?swip(e|ing)\b/i.test(text) || /\bswipe\s+(left|through|for|to\s+see|→|➡)/i.test(text);
+}
+
+/** Slide numbers (1-based) whose text asks people to swipe. */
+export function slidesAskingToSwipe(slides: Slide[]): number[] {
+  return slides.flatMap((s, i) => (s.fields.some((f) => asksToSwipe(plainSlideText(f.value))) ? [i + 1] : []));
+}
+
 /** Structural problems in a template Claude built (fed back to it for a fix). */
 export function validateTemplate(t: CarouselTemplate): SlideIssue[] {
   const issues: SlideIssue[] = [];
@@ -307,6 +361,8 @@ export interface SlideRules {
   maxCharsSlack?: number;
   /** Screenshot keys a screenshot field may hold (from the brand kit). */
   screenshots?: string[];
+  /** The slides also become a Reel, where a swipe leaves the video: no "swipe for more". */
+  noSwipe?: boolean;
 }
 
 export function slidesText(slides: Slide[]): string {
@@ -358,6 +414,11 @@ export function validateSlides(template: CarouselTemplate, slides: Slide[], rule
       }
     }
   });
+  if (rules.noSwipe) {
+    for (const n of slidesAskingToSwipe(slides)) {
+      issues.push({ code: "swipe", message: `Slide ${n}: don't ask people to swipe; these slides also become a Reel. Tease the next slide instead.` });
+    }
+  }
   const text = slidesText(slides);
   for (const claim of rules.bannedClaims) {
     if (containsPhrase(text, claim)) issues.push({ code: "banned_claim", message: `Contains banned claim "${claim}".` });

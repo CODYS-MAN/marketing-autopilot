@@ -1,6 +1,7 @@
 "use client";
 import { captionLimits, composeCaption, EDITABLE_STATUSES, isInTikTokInbox, parseTikTokOptions, tiktokPhotoText, tiktokPostKind, tiktokVideoTitle, type Variant } from "@ma/core";
 import { useActionState, useCallback, useState } from "react";
+import { keepValues } from "@/components/keep-values";
 import { Working } from "@/components/spinner";
 import { StatusBadge } from "@/components/status-badge";
 import { SubmitButton } from "@/components/submit-button";
@@ -174,7 +175,7 @@ export function VariantCard(props: {
           <Working>Writing{v.regen_note ? ` with your note: “${v.regen_note}”` : ""}…</Working>
         </p>
       ) : (
-        <form action={approve} className="flex flex-col gap-2">
+        <form action={approve} ref={keepValues} className="flex flex-col gap-2">
           <input type="hidden" name="id" value={v.id} />
           <textarea
             name="caption"

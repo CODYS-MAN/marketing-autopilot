@@ -1,4 +1,4 @@
-import type { Audience, PainPoint, VariantStatus } from "@ma/core";
+import { type Audience, coveredPainPoints, type PainPoint, type Playbook, type VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -7,14 +7,15 @@ import { requireBrand } from "@/lib/auth";
 import { deleteAudience, deletePainPoint, setAudienceActive, setPainPointActive } from "./actions";
 import { AddAudienceForm, AddPainPointsForm, AudienceEditForm, PainPointEditForm } from "./forms";
 
-type SetBrief = { id: string; pain_point_id: string; status: string; candidate_group: string | null; variants: { status: VariantStatus }[] };
+type SetBrief = { id: string; pain_point_id: string; status: string; candidate_group: string | null; variants: { status: VariantStatus; kind: string }[] };
 
 /** The newest set of candidates for a pain point that still waits for a pick, if any. */
 function waitingSet(briefs: SetBrief[]): { briefId: string; generating: boolean } | null {
   const groups = new Map<string, SetBrief[]>();
   for (const b of briefs) groups.set(b.candidate_group ?? b.id, [...(groups.get(b.candidate_group ?? b.id) ?? []), b]);
   for (const list of groups.values()) {
-    const statuses = list.flatMap((b) => b.variants.map((v) => v.status));
+    // The carousels are the choice; a Reel left to review doesn't reopen it.
+    const statuses = list.flatMap((b) => b.variants.filter((v) => v.kind !== "reel").map((v) => v.status));
     const picked = statuses.some((s) => ["approved", "scheduled", "publishing", "published"].includes(s));
     const generating = list.some((b) => b.status === "generating") || statuses.includes("draft");
     if (!picked && (generating || statuses.includes("pending_review"))) return { briefId: list[0]!.id, generating };
@@ -28,7 +29,7 @@ async function recentSets(supabase: Awaited<ReturnType<typeof requireBrand>>["su
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const { data } = await supabase
     .from("briefs")
-    .select("id, pain_point_id, status, candidate_group, variants(status)")
+    .select("id, pain_point_id, status, candidate_group, variants(status, kind)")
     .in("pain_point_id", painPointIds)
     .gte("created_at", since)
     .order("created_at", { ascending: false })
@@ -57,16 +58,21 @@ export default async function AudiencesPage() {
   const { data: points } = await supabase.from("pain_points").select("*").eq("brand_id", brand.id).order("created_at").returns<PainPoint[]>();
   const { data: playbooks } = await supabase
     .from("playbooks")
-    .select("id, name, active, candidates_per_run")
+    .select("id, name, active, candidates_per_run, topic_scope, audience_id, pain_point_id")
     .eq("brand_id", brand.id)
     .eq("topic_source", "audiences")
-    .order("created_at");
+    .order("created_at")
+    .returns<Pick<Playbook, "id" | "name" | "active" | "candidates_per_run" | "topic_scope" | "audience_id" | "pain_point_id">[]>();
   const sets = await recentSets(supabase, (points ?? []).map((p) => p.id));
   const busy = sets.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft"));
 
   const activeAudiences = new Set((audiences ?? []).filter((a) => a.active).map((a) => a.id));
-  const activeCount = (points ?? []).filter((p) => p.active && activeAudiences.has(p.audience_id)).length;
-  const running = (playbooks ?? []).filter((p) => p.active);
+  const inAudience = (points ?? []).map((p) => ({ ...p, audiences: { active: activeAudiences.has(p.audience_id) } }));
+  const activeCount = inAudience.filter((p) => p.active && p.audiences.active).length;
+  /** What a playbook covers, when that isn't everything. */
+  const scopeNote = (p: NonNullable<typeof playbooks>[number]) =>
+    p.topic_scope === "all" ? null : `${coveredPainPoints(p, inAudience).length} of ${activeCount} pain points`;
+  const perRun = (playbooks ?? []).filter((p) => p.active).reduce((n, p) => n + coveredPainPoints(p, inAudience).length * p.candidates_per_run, 0);
 
   return (
     <div className="space-y-4">
@@ -74,9 +80,9 @@ export default async function AudiencesPage() {
       <div>
         <h1 className="text-lg font-semibold">Audiences</h1>
         <p className="text-sm text-zinc-500">
-          Who you talk to and what bothers them. Every run of a playbook whose topics come from audiences writes a set of
-          candidate carousels for each active pain point; you pick one per set in the review queue. A pain point whose set
-          still waits for your pick is skipped until you pick one or click &ldquo;None of these&rdquo;.
+          Who you talk to and what bothers them. A playbook whose topics come from audiences writes a set of candidate carousels
+          per run for each active pain point it covers: all of them, one audience&apos;s, or a single one, as chosen in the
+          playbook. You pick one per set in the review queue. A pain point whose set still waits for your pick is skipped until you pick one or click &ldquo;None of these&rdquo;.
         </p>
         <p className="mt-2 text-sm">
           <span className="font-medium">{activeCount}</span> active pain point{activeCount === 1 ? "" : "s"} ·{" "}
@@ -94,10 +100,10 @@ export default async function AudiencesPage() {
                   <Link href={`/playbooks/${p.id}`} className="underline">
                     {p.name}
                   </Link>
-                  {!p.active && " (paused)"}
+                  {(scopeNote(p) || !p.active) && ` (${[scopeNote(p), !p.active && "paused"].filter(Boolean).join(", ")})`}
                 </span>
               ))}
-              {running.length > 0 && ` · about ${activeCount * running[0]!.candidates_per_run} candidates per run`}
+              {perRun > 0 && ` · about ${perRun} candidates per run`}
             </>
           )}
         </p>

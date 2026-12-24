@@ -5,21 +5,27 @@ import {
   type Brief,
   type CandidateTopic,
   carouselDocuments,
+  coveredPainPoints,
   type GlossaryTermRow,
   glossaryForLocale,
+  hasVisualKit,
   isMasterLocale,
   type MediaItem,
+  noPainPointsReason,
   type Playbook,
   type PlaybookMedia,
   playbookDueDate,
+  type RunStep,
   type Slide,
   type SlideIssue,
   type TemplateBuildOutput,
+  type TemplateStep,
 } from "@ma/core";
 import type { StructuredStream } from "../claude";
 import { imageBlock } from "../claude";
 import { audit, type Db } from "../db";
 import { PermanentJobError } from "../generation";
+import type { ReportProgress } from "../jobs";
 import { log } from "../log";
 import type { RenderedSlide, SlideRenderer } from "../render/renderer";
 import { buildTemplate, type DesignerModels, type ImageRef, refineTemplate, transcreateSlides, writeCandidates } from "./designer";
@@ -74,33 +80,54 @@ function overflowNotes(rendered: RenderedSlide[]): { slide: number; fields: stri
 // build_template
 // ---------------------------------------------------------------------------
 
-export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playbook_id: string }): Promise<void> {
+export async function handleBuildTemplate(
+  deps: PlaybookDeps,
+  payload: { playbook_id: string },
+  report: ReportProgress<TemplateStep> = async () => {},
+): Promise<void> {
   const { db } = deps;
   const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
   if (pb.template_status !== "building") {
     log.info("playbook not waiting for a template build; skipping", { playbook: pb.id, status: pb.template_status });
     return;
   }
-  if (pb.reference_media.length === 0) throw new PermanentJobError("Add reference slides before building a template");
+  await report("design");
+  const fromKit = pb.look_source === "brand_kit";
+  if (!fromKit && pb.reference_media.length === 0) throw new PermanentJobError("Add reference slides before building a template");
   const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
   const { data: accounts } = await db.from("accounts").select("handle").in("id", pb.target_account_ids).limit(1);
   const handle = (accounts?.[0] as { handle?: string } | undefined)?.handle ?? brand.name.toLowerCase().replace(/\s+/g, "");
 
-  const references: ImageRef[] = [];
-  for (const [i, m] of pb.reference_media.entries()) references.push(await downloadImage(db, m, `Reference slide ${i + 1}:`));
-
   const kit = await loadKit(db, brand.id, brand.visual);
+  if (fromKit && !hasVisualKit(kit)) throw new PermanentJobError("The brand kit is empty. Add colors, a font or a logo on the Brand kit page first");
+  const references: ImageRef[] = [];
+  if (!fromKit) for (const [i, m] of pb.reference_media.entries()) references.push(await downloadImage(db, m, `Reference slide ${i + 1}:`));
   const kitImages = await kitImagesForClaude(db, kit);
   const call = deps.claude();
-  const input = { brand, playbookPrompt: pb.prompt, references, note: pb.template_note, previous: pb.template, kit, kitImages };
+  // A template that got its look the other way is no starting point. Without a reference to hold on to,
+  // the old design is only passed along when the reviewer asked for a change to it.
+  const sameLook = (pb.template_look ?? "reference") === pb.look_source;
+  const previous = sameLook && (!fromKit || pb.template_note) ? pb.template : null;
+  const input = {
+    brand,
+    playbookPrompt: pb.prompt,
+    references,
+    designPrompt: fromKit ? pb.design_prompt : undefined,
+    note: pb.template_note,
+    previous,
+    kit,
+    kitImages,
+  };
   const renderBuild = async (out: TemplateBuildOutput) => {
     const ctx = await kitRenderContext(db, kit, out.template, [out.sample_slides]);
     return deps.renderer.render(carouselDocuments(out.template, out.sample_slides, { handle, brand: brand.name, ...ctx }));
   };
 
   let { output, issues } = await buildTemplate(call, deps.models, input);
+  await report("sample");
   let rendered = await renderBuild(output);
   if (deps.refine) {
+    await report("improve");
     const refined = await refineTemplate(call, deps.models, {
       ...input,
       current: output,
@@ -111,6 +138,7 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
     if (refined.issues.length <= issues.length) {
       output = refined.output;
       issues = refined.issues;
+      await report("finish");
       rendered = await renderBuild(output);
     }
   }
@@ -125,6 +153,7 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
     .from("playbooks")
     .update({
       template: output.template,
+      template_look: pb.look_source,
       template_sample: sample.map(({ path, mime }) => ({ path, mime })),
       template_status: "ready",
       template_error: warnings.length ? `Warnings: ${warnings.join(" · ")}` : null,
@@ -148,10 +177,19 @@ type PainPointWithAudience = { id: string; description: string; active: boolean;
 
 export async function handleGeneratePlaybookPosts(
   deps: PlaybookDeps,
-  payload: { playbook_id: string; run_key: string; pain_point_id?: string },
+  payload: { playbook_id: string; run_key: string; pain_point_id?: string; scheduled?: boolean },
+  report: ReportProgress<RunStep> = async () => {},
 ): Promise<void> {
   const { db } = deps;
   const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
+  // Paused while this run was queued: start nothing new. A run that already has its slides is finished.
+  if (payload.scheduled && !pb.active) {
+    const begun = await must<{ id: string }[]>(db.from("briefs").select("id").eq("candidate_group", payload.run_key).limit(1), "check run");
+    if (begun.length === 0) {
+      log.info("playbook paused since the run was queued; skipping", { playbook: pb.id });
+      return;
+    }
+  }
   if (!pb.template || pb.template_status !== "approved") throw new PermanentJobError("Approve the playbook's template first");
   const template = pb.template;
   const accounts = (
@@ -159,9 +197,9 @@ export async function handleGeneratePlaybookPosts(
   ).filter((a) => a.status !== "disconnected");
   if (accounts.length === 0) throw new PermanentJobError("Pick at least one account for this playbook");
 
-  // Topics from audiences: this job only starts one job per active pain point.
+  // Topics from audiences: this job only starts one job per pain point the playbook covers.
   if (pb.topic_source === "audiences" && !payload.pain_point_id) {
-    await startPainPointRuns(db, pb);
+    await startPainPointRuns(db, pb, payload.scheduled ?? false);
     return;
   }
   let topic: CandidateTopic | undefined;
@@ -189,6 +227,7 @@ export async function handleGeneratePlaybookPosts(
     "load run briefs",
   );
   if (briefs.length === 0) {
+    await report("write");
     // Avoid repeats: earlier carousels about the same pain point, or else from this playbook.
     const recentQuery = db.from("briefs").select("title, notes");
     const recent = await must<{ title: string; notes: string }[]>(
@@ -208,6 +247,7 @@ export async function handleGeneratePlaybookPosts(
       recent: recent.map((r) => ({ title: r.title, angle: r.notes.split("\n")[0] ?? "" })),
       topic,
       kit,
+      reels: pb.make_reels,
     });
     if (issues.length) log.warn("candidates still have issues", { playbook: pb.id, issues });
     const rows = output.candidates.map((c) => ({
@@ -225,6 +265,8 @@ export async function handleGeneratePlaybookPosts(
       media_kind: "carousel",
       target_account_ids: accounts.map((a) => a.id),
       status: "generating",
+      // The Reel is made once the captions are written (see generation.ts).
+      ...(pb.make_reels && accounts.some((a) => a.platform === "instagram") ? { reel_status: "making" } : {}),
     }));
     briefs = await must<Brief[]>(db.from("briefs").insert(rows).select("*"), "create candidate briefs");
   }
@@ -232,12 +274,13 @@ export async function handleGeneratePlaybookPosts(
   // 2. Render each candidate per locale, then hand it to the caption pipeline.
   const locales = [...new Set(accounts.map((a) => a.locale))];
   const handleFor = (locale: string) => accounts.find((a) => a.locale === locale)?.handle ?? "";
-  for (const brief of briefs) {
+  for (const [i, brief] of briefs.entries()) {
     if (brief.status !== "generating" || !brief.slides) continue;
     const localeMedia: Record<string, MediaItem[]> = { ...brief.locale_media };
     const warnings: string[] = [];
-    for (const locale of locales) {
+    for (const [j, locale] of locales.entries()) {
       if (localeMedia[locale]?.length) continue;
+      await report("slides", { done: i * locales.length + j, of: briefs.length * locales.length });
       let slides: Slide[] = brief.slides;
       if (!isMasterLocale(locale)) {
         const t = await transcreateSlides(deps.claude(), deps.models, {
@@ -292,29 +335,27 @@ export function painPointsToRun(ids: string[], briefs: RunBriefStatuses[]): { re
   return { ready, waiting };
 }
 
-/** One generate_playbook_posts job per active pain point that has nothing waiting for a pick. */
-async function startPainPointRuns(db: Db, pb: Playbook): Promise<void> {
-  const { data: points, error } = await db
-    .from("pain_points")
-    .select("id, description, active, audiences!inner(name, description, active)")
-    .eq("brand_id", pb.brand_id)
-    .eq("active", true)
-    .eq("audiences.active", true)
-    .order("created_at")
-    .returns<PainPointWithAudience[]>();
-  if (error) throw new Error(`load pain points: ${error.message}`);
-  if (!points?.length) {
-    await db
-      .from("playbooks")
-      .update({ last_error: "No active pain points. Add some on the Audiences page, or switch this playbook's topics back to its brief." })
-      .eq("id", pb.id);
+/** One generate_playbook_posts job per pain point the playbook covers that has nothing waiting for a pick. */
+async function startPainPointRuns(db: Db, pb: Playbook, scheduled: boolean): Promise<void> {
+  const all = await must<(PainPointWithAudience & { audience_id: string })[]>(
+    db
+      .from("pain_points")
+      .select("id, audience_id, description, active, audiences!inner(name, description, active)")
+      .eq("brand_id", pb.brand_id)
+      .order("created_at")
+      .returns<(PainPointWithAudience & { audience_id: string })[]>(),
+    "load pain points",
+  );
+  const points = coveredPainPoints(pb, all);
+  if (points.length === 0) {
+    await db.from("playbooks").update({ last_error: noPainPointsReason(pb) }).eq("id", pb.id);
     return;
   }
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const recent = await must<RunBriefStatuses[]>(
     db
       .from("briefs")
-      .select("pain_point_id, candidate_group, status, variants(status)")
+      .select("pain_point_id, candidate_group, status, variants(status, kind)")
       .eq("playbook_id", pb.id)
       .in("pain_point_id", points.map((p) => p.id))
       .gte("created_at", since),
@@ -328,7 +369,7 @@ async function startPainPointRuns(db: Db, pb: Playbook): Promise<void> {
     const { error: jobErr } = await db.from("jobs").insert({
       owner_id: pb.owner_id,
       type: "generate_playbook_posts",
-      payload: { playbook_id: pb.id, run_key: randomUUID(), pain_point_id: id },
+      payload: { playbook_id: pb.id, run_key: randomUUID(), pain_point_id: id, scheduled },
       max_attempts: 3,
       // One live job per pain point, however many runs are started.
       dedupe_key: `playbook:${pb.id}:pain:${id}`,
@@ -357,9 +398,9 @@ async function startPainPointRuns(db: Db, pb: Playbook): Promise<void> {
 // run_playbooks (scheduler tick, every 15 min)
 // ---------------------------------------------------------------------------
 
-type BriefWithStatuses = { candidate_group: string | null; status: string; variants: { status: string }[] };
+type BriefWithStatuses = { candidate_group: string | null; status: string; variants: { status: string; kind?: string }[] };
 
-/** Runs that still wait for the reviewer to pick a candidate. */
+/** Runs that still wait for the reviewer to pick a candidate. Reels don't count: the carousels are the choice. */
 export function openRunCount(briefs: BriefWithStatuses[]): number {
   const groups = new Map<string, BriefWithStatuses[]>();
   for (const b of briefs) {
@@ -368,7 +409,7 @@ export function openRunCount(briefs: BriefWithStatuses[]): number {
   }
   let open = 0;
   for (const list of groups.values()) {
-    const statuses = list.flatMap((b) => b.variants.map((v) => v.status));
+    const statuses = list.flatMap((b) => b.variants.filter((v) => v.kind !== "reel").map((v) => v.status));
     const picked = statuses.some((s) => ["approved", "scheduled", "publishing", "published"].includes(s));
     const waiting = list.some((b) => b.status === "generating") || statuses.some((s) => s === "pending_review" || s === "draft");
     if (!picked && waiting) open++;
@@ -398,7 +439,7 @@ export async function handleRunPlaybooks(db: Db, now: Date = new Date()): Promis
 
     const since = new Date(now.getTime() - 14 * 86_400_000).toISOString();
     const recent = await must<BriefWithStatuses[]>(
-      db.from("briefs").select("candidate_group, status, variants(status)").eq("playbook_id", pb.id).gte("created_at", since),
+      db.from("briefs").select("candidate_group, status, variants(status, kind)").eq("playbook_id", pb.id).gte("created_at", since),
       "load recent runs",
     );
     // Pain-point playbooks skip per pain point instead (see startPainPointRuns).
@@ -413,7 +454,7 @@ export async function handleRunPlaybooks(db: Db, now: Date = new Date()): Promis
     const { error } = await db.from("jobs").insert({
       owner_id: pb.owner_id,
       type: "generate_playbook_posts",
-      payload: { playbook_id: pb.id, run_key: randomUUID() },
+      payload: { playbook_id: pb.id, run_key: randomUUID(), scheduled: true },
       max_attempts: 3,
       dedupe_key: `playbook:${pb.id}:${due}`,
     });

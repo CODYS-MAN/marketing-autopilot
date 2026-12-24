@@ -21,6 +21,10 @@ describe("openRunCount", () => {
       ]),
     ).toBe(2);
   });
+  it("isn't held open by a Reel made from a rejected candidate", () => {
+    const variants = [{ status: "rejected", kind: "carousel" }, { status: "pending_review", kind: "reel" }];
+    expect(openRunCount([{ candidate_group: "a", status: "ready", variants }])).toBe(0);
+  });
   it("ignores briefs without a run", () => {
     expect(openRunCount([{ candidate_group: null, status: "ready", variants: [{ status: "pending_review" }] }])).toBe(0);
   });

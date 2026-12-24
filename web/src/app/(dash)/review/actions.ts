@@ -2,6 +2,7 @@
 import {
   type Account,
   type Brand,
+  type Brief,
   canTransition,
   EDITABLE_STATUSES,
   isInTikTokInbox,
@@ -317,6 +318,46 @@ export async function pickCandidate(_prev: ActionResult, form: FormData): Promis
     refresh();
     if (errors.length) return { error: `Approved ${ok}. Not approved: ${errors.join(" · ")}` };
     return { ok: `Picked. ${ok} post${ok === 1 ? "" : "s"} scheduled; the other candidates were rejected.` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/** Ask the worker for a Reel of a carousel's slides. It comes back as an extra post to review. */
+export async function makeReel(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  try {
+    const ctx = await requireBrand();
+    const briefId = z.string().uuid().parse(form.get("brief_id"));
+    const { data: brief } = await ctx.supabase
+      .from("briefs")
+      .select("id, media_kind, reel_status, status, variants(kind, platform, status, media)")
+      .eq("id", briefId)
+      .maybeSingle<Pick<Brief, "id" | "media_kind" | "reel_status" | "status"> & { variants: Pick<Variant, "kind" | "platform" | "status" | "media">[] }>();
+    if (!brief || brief.media_kind !== "carousel") return { error: "Only a carousel can be turned into a Reel" };
+    if (brief.reel_status === "making" || brief.reel_status === "ready") return { error: "This carousel already has a Reel" };
+    // A rejected carousel is fine: then only the Reel is posted.
+    const posts = brief.variants.filter((v) => v.kind === "carousel" && v.platform === "instagram");
+    if (posts.length === 0) return { error: "This carousel isn't for an Instagram account, and Reels only go to Instagram" };
+    if (posts.some((v) => v.media.some((m) => m.kind !== "image"))) return { error: "This carousel has a video in it; a Reel can only be made from pictures" };
+    const { data: claimed, error } = await ctx.supabase
+      .from("briefs")
+      .update({ reel_status: "making", reel_error: null })
+      .eq("id", briefId)
+      .or("reel_status.is.null,reel_status.eq.failed")
+      .select("id")
+      .maybeSingle();
+    if (error) return { error: error.message };
+    if (!claimed) return { error: "This carousel already has a Reel" };
+    const { error: jobErr } = await ctx.supabase
+      .from("jobs")
+      .insert({ owner_id: ctx.user.id, type: "make_reel", payload: { brief_id: briefId, requested: true }, max_attempts: 3, dedupe_key: `reel:${briefId}` });
+    if (jobErr && !jobErr.message.includes("duplicate key")) {
+      await ctx.supabase.from("briefs").update({ reel_status: brief.reel_status }).eq("id", briefId);
+      return { error: jobErr.message };
+    }
+    await ctx.supabase.from("audit_log").insert({ action: "reel_requested", entity: "brief", entity_id: briefId });
+    refresh();
+    return { ok: "Making the Reel…" };
   } catch (e) {
     return { error: (e as Error).message };
   }
