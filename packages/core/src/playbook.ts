@@ -100,6 +100,10 @@ export interface PlaybookMedia {
 
 /** Where a playbook's topics come from: its own brief, or one set per active pain point. */
 export type TopicSource = "brief" | "audiences";
+/** Where a template's look comes from: a carousel to copy, or the brand kit with a design prompt. */
+export type LookSource = "reference" | "brand_kit";
+/** Which pain points a playbook with topics from audiences covers. */
+export type TopicScope = "all" | "audience" | "pain_point";
 
 export interface Playbook {
   id: string;
@@ -109,7 +113,14 @@ export interface Playbook {
   format: "carousel";
   prompt: string;
   topic_source: TopicSource;
+  topic_scope: TopicScope;
+  /** Null with scope "audience" or "pain_point" means the chosen one was deleted. */
+  audience_id: string | null;
+  pain_point_id: string | null;
+  look_source: LookSource;
   reference_media: PlaybookMedia[];
+  /** With look_source "brand_kit": what the slides should look and feel like, in plain words. */
+  design_prompt: string;
   target_account_ids: string[];
   candidates_per_run: number;
   /** Also make a Reel from every carousel, for Instagram accounts. */
@@ -119,6 +130,8 @@ export interface Playbook {
   timezone: string;
   active: boolean;
   template: CarouselTemplate | null;
+  /** What the current template was built from; null means a reference (templates from before this existed). */
+  template_look: LookSource | null;
   template_status: TemplateStatus;
   template_error: string | null;
   template_note: string | null;
@@ -147,6 +160,32 @@ export interface PainPoint {
   active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export type TopicChoice = Pick<Playbook, "topic_scope" | "audience_id" | "pain_point_id">;
+type PointInAudience = Pick<PainPoint, "id" | "audience_id" | "active"> & { audiences: Pick<Audience, "active"> };
+
+/** The pain points a run writes for: the active ones of active audiences that the playbook covers. */
+export function coveredPainPoints<T extends PointInAudience>(choice: TopicChoice, points: T[]): T[] {
+  const active = points.filter((p) => p.active && p.audiences.active);
+  if (choice.topic_scope === "pain_point") return active.filter((p) => p.id === choice.pain_point_id);
+  if (choice.topic_scope === "audience") return active.filter((p) => p.audience_id === choice.audience_id);
+  return active;
+}
+
+/** Why a playbook covers no pain point right now, and what to do about it. */
+export function noPainPointsReason(choice: TopicChoice): string {
+  if (choice.topic_scope === "pain_point") {
+    return choice.pain_point_id
+      ? "This playbook's pain point is paused. Activate it (and its audience) on the Audiences page, or pick another one in step 2."
+      : "The pain point this playbook wrote for was deleted. Pick another one in step 2.";
+  }
+  if (choice.topic_scope === "audience") {
+    return choice.audience_id
+      ? "This playbook's audience is paused or has no active pain points. Change that on the Audiences page, or pick another audience in step 2."
+      : "The audience this playbook wrote for was deleted. Pick another one in step 2.";
+  }
+  return "No active pain points. Add some on the Audiences page, or switch this playbook's topics back to its brief.";
 }
 
 /** What a set of candidates is about when the playbook takes its topics from audiences. */

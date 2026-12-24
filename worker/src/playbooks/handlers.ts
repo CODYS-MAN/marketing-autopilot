@@ -5,10 +5,13 @@ import {
   type Brief,
   type CandidateTopic,
   carouselDocuments,
+  coveredPainPoints,
   type GlossaryTermRow,
   glossaryForLocale,
+  hasVisualKit,
   isMasterLocale,
   type MediaItem,
+  noPainPointsReason,
   type Playbook,
   type PlaybookMedia,
   playbookDueDate,
@@ -81,18 +84,32 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
     log.info("playbook not waiting for a template build; skipping", { playbook: pb.id, status: pb.template_status });
     return;
   }
-  if (pb.reference_media.length === 0) throw new PermanentJobError("Add reference slides before building a template");
+  const fromKit = pb.look_source === "brand_kit";
+  if (!fromKit && pb.reference_media.length === 0) throw new PermanentJobError("Add reference slides before building a template");
   const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
   const { data: accounts } = await db.from("accounts").select("handle").in("id", pb.target_account_ids).limit(1);
   const handle = (accounts?.[0] as { handle?: string } | undefined)?.handle ?? brand.name.toLowerCase().replace(/\s+/g, "");
 
-  const references: ImageRef[] = [];
-  for (const [i, m] of pb.reference_media.entries()) references.push(await downloadImage(db, m, `Reference slide ${i + 1}:`));
-
   const kit = await loadKit(db, brand.id, brand.visual);
+  if (fromKit && !hasVisualKit(kit)) throw new PermanentJobError("The brand kit is empty. Add colors, a font or a logo on the Brand kit page first");
+  const references: ImageRef[] = [];
+  if (!fromKit) for (const [i, m] of pb.reference_media.entries()) references.push(await downloadImage(db, m, `Reference slide ${i + 1}:`));
   const kitImages = await kitImagesForClaude(db, kit);
   const call = deps.claude();
-  const input = { brand, playbookPrompt: pb.prompt, references, note: pb.template_note, previous: pb.template, kit, kitImages };
+  // A template that got its look the other way is no starting point. Without a reference to hold on to,
+  // the old design is only passed along when the reviewer asked for a change to it.
+  const sameLook = (pb.template_look ?? "reference") === pb.look_source;
+  const previous = sameLook && (!fromKit || pb.template_note) ? pb.template : null;
+  const input = {
+    brand,
+    playbookPrompt: pb.prompt,
+    references,
+    designPrompt: fromKit ? pb.design_prompt : undefined,
+    note: pb.template_note,
+    previous,
+    kit,
+    kitImages,
+  };
   const renderBuild = async (out: TemplateBuildOutput) => {
     const ctx = await kitRenderContext(db, kit, out.template, [out.sample_slides]);
     return deps.renderer.render(carouselDocuments(out.template, out.sample_slides, { handle, brand: brand.name, ...ctx }));
@@ -125,6 +142,7 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
     .from("playbooks")
     .update({
       template: output.template,
+      template_look: pb.look_source,
       template_sample: sample.map(({ path, mime }) => ({ path, mime })),
       template_status: "ready",
       template_error: warnings.length ? `Warnings: ${warnings.join(" · ")}` : null,
@@ -167,7 +185,7 @@ export async function handleGeneratePlaybookPosts(
   ).filter((a) => a.status !== "disconnected");
   if (accounts.length === 0) throw new PermanentJobError("Pick at least one account for this playbook");
 
-  // Topics from audiences: this job only starts one job per active pain point.
+  // Topics from audiences: this job only starts one job per pain point the playbook covers.
   if (pb.topic_source === "audiences" && !payload.pain_point_id) {
     await startPainPointRuns(db, pb, payload.scheduled ?? false);
     return;
@@ -303,22 +321,20 @@ export function painPointsToRun(ids: string[], briefs: RunBriefStatuses[]): { re
   return { ready, waiting };
 }
 
-/** One generate_playbook_posts job per active pain point that has nothing waiting for a pick. */
+/** One generate_playbook_posts job per pain point the playbook covers that has nothing waiting for a pick. */
 async function startPainPointRuns(db: Db, pb: Playbook, scheduled: boolean): Promise<void> {
-  const { data: points, error } = await db
-    .from("pain_points")
-    .select("id, description, active, audiences!inner(name, description, active)")
-    .eq("brand_id", pb.brand_id)
-    .eq("active", true)
-    .eq("audiences.active", true)
-    .order("created_at")
-    .returns<PainPointWithAudience[]>();
-  if (error) throw new Error(`load pain points: ${error.message}`);
-  if (!points?.length) {
-    await db
-      .from("playbooks")
-      .update({ last_error: "No active pain points. Add some on the Audiences page, or switch this playbook's topics back to its brief." })
-      .eq("id", pb.id);
+  const all = await must<(PainPointWithAudience & { audience_id: string })[]>(
+    db
+      .from("pain_points")
+      .select("id, audience_id, description, active, audiences!inner(name, description, active)")
+      .eq("brand_id", pb.brand_id)
+      .order("created_at")
+      .returns<(PainPointWithAudience & { audience_id: string })[]>(),
+    "load pain points",
+  );
+  const points = coveredPainPoints(pb, all);
+  if (points.length === 0) {
+    await db.from("playbooks").update({ last_error: noPainPointsReason(pb) }).eq("id", pb.id);
     return;
   }
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();

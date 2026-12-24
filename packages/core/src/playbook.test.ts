@@ -3,9 +3,11 @@ import {
   applyTranslation,
   type CarouselTemplate,
   carouselDocuments,
+  coveredPainPoints,
   fillLayout,
   formatSlideText,
   googleFontsUrl,
+  noPainPointsReason,
   playbookDueDate,
   type Slide,
   validateSlides,
@@ -132,5 +134,30 @@ describe("playbookDueDate", () => {
     expect(playbookDueDate(base, new Date("2026-11-29T10:00:00Z"))).toBeNull(); // Sunday
     expect(playbookDueDate({ ...base, active: false }, monday0730)).toBeNull();
     expect(playbookDueDate({ ...base, template_status: "ready" }, monday0730)).toBeNull();
+  });
+});
+
+describe("coveredPainPoints", () => {
+  const point = (id: string, audience_id: string, active = true, audienceActive = true) => ({ id, audience_id, active, audiences: { active: audienceActive } });
+  const points = [point("s1", "students"), point("s2", "students", false), point("s3", "students"), point("r1", "random"), point("o1", "off", true, false)];
+  const ids = (topic_scope: "all" | "audience" | "pain_point", audience_id: string | null = null, pain_point_id: string | null = null) =>
+    coveredPainPoints({ topic_scope, audience_id, pain_point_id }, points).map((p) => p.id);
+
+  it("covers every active pain point of active audiences by default", () => {
+    expect(ids("all")).toEqual(["s1", "s3", "r1"]);
+  });
+  it("covers one audience, or one pain point", () => {
+    expect(ids("audience", "students")).toEqual(["s1", "s3"]);
+    expect(ids("pain_point", "students", "s3")).toEqual(["s3"]);
+  });
+  it("covers nothing when the choice is paused", () => {
+    expect(ids("pain_point", "students", "s2")).toEqual([]);
+    expect(ids("audience", "off")).toEqual([]);
+    expect(noPainPointsReason({ topic_scope: "pain_point", audience_id: "students", pain_point_id: "s2" })).toMatch(/paused/);
+  });
+  it("covers nothing, not everything, when the choice was deleted", () => {
+    expect(ids("pain_point", "students")).toEqual([]);
+    expect(ids("audience")).toEqual([]);
+    expect(noPainPointsReason({ topic_scope: "audience", audience_id: null, pain_point_id: null })).toMatch(/deleted/);
   });
 });

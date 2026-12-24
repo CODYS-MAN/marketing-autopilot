@@ -1,6 +1,7 @@
 "use client";
 import { BLOG_INTENTS, type BlogArticle, BLOG_DESCRIPTION, type BlogSettings, BLOG_TITLE_MAX } from "@ma/core";
 import { useActionState, useState } from "react";
+import { keepValues } from "@/components/keep-values";
 import { SubmitButton } from "@/components/submit-button";
 import { type ActionResult, addTopic, findTopics, publishArticle, rewriteArticle, saveArticle, saveNotes, saveSettings } from "./actions";
 
@@ -14,7 +15,7 @@ function Result({ state }: { state: ActionResult }) {
 export function SettingsForm({ s, timezones }: { s: Omit<BlogSettings, "brand_id" | "last_run_on" | "last_error" | "finding_topics">; timezones: string[] }) {
   const [state, action] = useActionState<ActionResult, FormData>(saveSettings, {});
   return (
-    <form action={action} className="card max-w-3xl space-y-4">
+    <form action={action} ref={keepValues} className="card max-w-3xl space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="site_host">Website</label>
@@ -99,7 +100,7 @@ export function AddTopicForm() {
 export function NotesForm({ a }: { a: Pick<BlogArticle, "id" | "owner_notes" | "priority"> }) {
   const [state, action] = useActionState<ActionResult, FormData>(saveNotes, {});
   return (
-    <form action={action} className="space-y-3">
+    <form action={action} ref={keepValues} className="space-y-3">
       <input type="hidden" name="id" value={a.id} />
       <div>
         <label className="label" htmlFor="owner_notes">Your own experience or examples</label>

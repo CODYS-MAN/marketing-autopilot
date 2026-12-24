@@ -15,7 +15,7 @@ export default async function PlaybooksPage() {
       <div>
         <h1 className="text-lg font-semibold">Playbooks</h1>
         <p className="text-sm text-zinc-500">
-          A playbook turns your brief and a reference carousel into new candidate carousels on a schedule. You pick one in the
+          A playbook turns your brief, plus a reference carousel or your brand kit, into new candidate carousels on a schedule. You pick one in the
           review queue; nothing posts without your approval.
         </p>
       </div>

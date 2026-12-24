@@ -1,12 +1,12 @@
-import type { Playbook, VariantStatus } from "@ma/core";
+import { coveredPainPoints, noPainPointsReason, type Playbook, type VariantStatus } from "@ma/core";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
 import { requireBrand } from "@/lib/auth";
-import { activePainPointCount, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
+import { flattenPainPoints, kitSummary, loadAudiences, loadVisualKit, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
 import { PlaybookSwitch } from "../playbook-switch";
-import { DeletePlaybookButton, GenerateNowButton, ReferenceUploader, SettingsForm, TemplateActions } from "./forms";
+import { DeletePlaybookButton, GenerateNowButton, LookSection, SettingsForm, TemplateActions } from "./forms";
 
 type RunBrief = {
   id: string;
@@ -24,7 +24,9 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
   const { data: p } = await supabase.from("playbooks").select("*").eq("id", id).maybeSingle<Playbook>();
   if (!p) notFound();
   const { data: accounts } = await supabase.from("accounts").select("id, handle, locale, status").order("created_at");
-  const activePainPoints = await activePainPointCount(supabase, brand.id);
+  const audiences = await loadAudiences(supabase, brand.id);
+  const kit = kitSummary(await loadVisualKit(supabase, brand));
+  const covered = coveredPainPoints(p, flattenPainPoints(audiences));
   const perPainPoint = p.topic_source === "audiences";
   const { data: briefs } = await supabase
     .from("briefs")
@@ -81,30 +83,38 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
       </div>
 
       <section className="card space-y-3">
-        <h2 className="font-semibold">1. Reference carousel</h2>
-        <p className="text-sm text-zinc-500">The carousel whose look new posts should copy. Its wording, logos and photos are not reused.</p>
-        {p.reference_media.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto">
-            {p.reference_media.map((m) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={m.path} src={url(m.path)} alt="" className="h-48 rounded border border-zinc-200" />
-            ))}
-          </div>
-        )}
-        <ReferenceUploader playbookId={p.id} userId={user.id} count={p.reference_media.length} />
+        <h2 className="font-semibold">1. Look</h2>
+        <LookSection playbook={p} userId={user.id} kit={kit}>
+          {p.reference_media.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto">
+              {p.reference_media.map((m) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={m.path} src={url(m.path)} alt="" className="h-48 rounded border border-zinc-200" />
+              ))}
+            </div>
+          )}
+        </LookSection>
       </section>
 
       <section className="card space-y-4">
         <h2 className="font-semibold">2. Brief and schedule</h2>
-        <SettingsForm playbook={p} accounts={accounts ?? []} activePainPoints={activePainPoints} />
+        <SettingsForm playbook={p} accounts={accounts ?? []} audiences={audiences} />
       </section>
 
       <section className="card space-y-3">
         <h2 className="font-semibold">3. Template</h2>
         <p className="text-sm text-zinc-500">
-          Claude studies the reference and builds a slide template, then renders a sample carousel and corrects it against the
-          reference. Approve it once; every future carousel uses it.
+          {p.look_source === "brand_kit"
+            ? "Claude designs a slide template from your brand kit and design prompt, then renders a sample carousel and improves it."
+            : "Claude studies the reference and builds a slide template, then renders a sample carousel and corrects it against the reference."}{" "}
+          Approve it once; every future carousel uses it.
         </p>
+        {p.template && p.template_status !== "building" && (p.template_look ?? "reference") !== p.look_source && (
+          <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+            This template was made from {p.look_source === "brand_kit" ? "the reference carousel" : "the brand kit"}. Rebuild it to use{" "}
+            {p.look_source === "brand_kit" ? "the brand kit" : "the reference carousel"}; until then new posts keep this look.
+          </p>
+        )}
         {p.template_status === "building" && (
           <p className="text-sm text-zinc-600">
             <Working>Building… this takes a few minutes. The page refreshes on its own.</Working>
@@ -135,17 +145,28 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
             ))}
           </div>
         )}
-        <TemplateActions playbook={p} />
+        <TemplateActions playbook={p} kitReady={kit !== null} />
       </section>
 
       <section className="card space-y-3">
         <h2 className="font-semibold">4. Runs</h2>
         <p className="text-sm text-zinc-500">
-          {perPainPoint ? (
+          {perPainPoint && covered.length === 0 ? (
+            noPainPointsReason(p)
+          ) : perPainPoint ? (
             <>
-              Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"} for every active pain
-              point on the <Link href="/audiences" className="underline">Audiences</Link> page ({activePainPoints} now), with
-              captions for every account and language. Pick one per pain point in the review queue, or click &ldquo;None of
+              Each run writes {p.candidates_per_run} candidate carousel{p.candidates_per_run === 1 ? "" : "s"}{" "}
+              {p.topic_scope === "pain_point" ? (
+                <>
+                  about &ldquo;{covered[0]!.description}&rdquo; ({covered[0]!.audiences.name})
+                </>
+              ) : (
+                <>
+                  for every active pain point {p.topic_scope === "audience" ? "of the audience chosen in step 2" : "of every active audience"} (
+                  {covered.length} now)
+                </>
+              )}
+              , with captions for every account and language. Pick one per pain point in the review queue, or click &ldquo;None of
               these&rdquo;. A pain point whose candidates still wait for you is skipped.
             </>
           ) : (
