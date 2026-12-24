@@ -14,6 +14,7 @@ import {
 } from "@ma/core";
 import type { CopyContext, CopyResult, Copywriter, ImageInput } from "./copywriter";
 import { audit, type Db } from "./db";
+import { withLock } from "./locks";
 import { log } from "./log";
 
 export interface GenerationConfig {
@@ -206,25 +207,28 @@ export async function handleGenerateCaptions(
     const kind = variantKindFor(media);
 
     // 3. Auto-slot into the account's next free posting slot (candidates of one run share theirs).
-    const slot = await nextSlot(db, brief, account, kind, cfg, now());
-    const warnings = warningsOf(result);
-    if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
-    const { error } = await db.from("variants").insert({
-      owner_id: brief.owner_id,
-      brief_id: brief.id,
-      account_id: account.id,
-      locale,
-      platform: account.platform,
-      kind,
-      caption: result.output.caption,
-      hashtags: result.output.hashtags,
-      media,
-      cover_path: brief.cover_path ?? null,
-      status: "pending_review",
-      scheduled_at: slot?.toISOString() ?? null,
-      warnings,
+    // Jobs run side by side: take the slot and save the post before the next one looks for a slot.
+    await withLock(`slots:${account.id}`, async () => {
+      const slot = await nextSlot(db, brief, account, kind, cfg, now());
+      const warnings = warningsOf(result);
+      if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
+      const { error } = await db.from("variants").insert({
+        owner_id: brief.owner_id,
+        brief_id: brief.id,
+        account_id: account.id,
+        locale,
+        platform: account.platform,
+        kind,
+        caption: result.output.caption,
+        hashtags: result.output.hashtags,
+        media,
+        cover_path: brief.cover_path ?? null,
+        status: "pending_review",
+        scheduled_at: slot?.toISOString() ?? null,
+        warnings,
+      });
+      if (error && !error.message.includes("duplicate key")) throw new Error(`insert variant: ${error.message}`);
     });
-    if (error && !error.message.includes("duplicate key")) throw new Error(`insert variant: ${error.message}`);
   }
 
   await db.from("briefs").update({ status: "ready", error: null }).eq("id", brief.id);

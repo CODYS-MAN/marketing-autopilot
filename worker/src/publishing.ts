@@ -3,6 +3,7 @@ import { mediaProxyUrl } from "@ma/core/media-token";
 import { audit, type Db } from "./db";
 import type { IgGraph } from "./ig/graph";
 import { publishToInstagram, type PublishOutcome } from "./ig/publisher";
+import { withLock } from "./locks";
 import { log } from "./log";
 import type { TikTokApi } from "./tiktok/api";
 import { publishToTikTok } from "./tiktok/publisher";
@@ -74,7 +75,9 @@ export async function handlePublishVariant(
   if (!account || account.status === "disconnected") {
     outcome = { type: "failed", reason: "Account is disconnected" };
   } else if (account.platform === "tiktok") {
-    outcome = await publishTikTokVariant(deps, variant, account);
+    const post = () => publishTikTokVariant(deps, variant, account);
+    // The whole video is held in memory while it is sent, so one at a time.
+    outcome = variant.kind === "reel" ? await withLock("tiktok-video", post) : await post();
   } else if (account.platform !== "instagram") {
     outcome = { type: "failed", reason: `Publishing to ${account.platform} isn't supported` };
   } else {

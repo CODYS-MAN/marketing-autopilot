@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { randomBytes } from "node:crypto";
 import type { JobPayloads } from "@ma/core";
 import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
 import { anthropicStructuredStream, anthropicWebResearch, type StructuredStream, type WebResearch } from "./claude";
@@ -8,7 +9,7 @@ import { createDb } from "./db";
 import { loadEnv } from "./env";
 import { handleGenerateCaptions, handleRegenerateVariant, markGenerationFailed, PermanentJobError } from "./generation";
 import { HttpIgGraph } from "./ig/graph";
-import { progressReporter, runLoop } from "./jobs";
+import { progressReporter, runLanes } from "./jobs";
 import { log } from "./log";
 import { handleBuildTemplate, handleGeneratePlaybookPosts, handleRunPlaybooks, markPlaybookJobFailed, type PlaybookDeps } from "./playbooks/handlers";
 import { handlePublishVariant } from "./publishing";
@@ -30,14 +31,21 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const tiktokApi =
   env.TIKTOK_CLIENT_KEY && env.TIKTOK_CLIENT_SECRET ? httpTikTokApi({ clientKey: env.TIKTOK_CLIENT_KEY, clientSecret: env.TIKTOK_CLIENT_SECRET }) : null;
 
+let anthropic: Anthropic | null = null;
+/** One client for every job. More retries than usual: jobs side by side reach Claude's rate limit sooner. */
+function claudeClient(): Anthropic {
+  if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
+  anthropic ??= new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 5 });
+  return anthropic;
+}
+
 let writer: Copywriter | null = null;
 let structured: StructuredStream | null = null;
 const renderer = new ChromeSlideRenderer({ executablePath: env.CHROME_PATH });
 const playbookDeps: PlaybookDeps = {
   db,
   claude: () => {
-    if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
-    structured ??= anthropicStructuredStream(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }));
+    structured ??= anthropicStructuredStream(claudeClient());
     return structured;
   },
   models: { master: env.CLAUDE_MASTER_MODEL, localize: env.CLAUDE_LOCALIZE_MODEL },
@@ -50,15 +58,13 @@ const blogDeps: BlogDeps = {
   db,
   claude: playbookDeps.claude,
   research: () => {
-    if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
-    webResearch ??= anthropicWebResearch(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }));
+    webResearch ??= anthropicWebResearch(claudeClient());
     return webResearch;
   },
   model: env.CLAUDE_MASTER_MODEL,
 };
 function getWriter(): Copywriter {
-  if (!env.ANTHROPIC_API_KEY) throw new PermanentJobError("ANTHROPIC_API_KEY is not set on the worker");
-  writer ??= new Copywriter(anthropicStructuredCall(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY })), {
+  writer ??= new Copywriter(anthropicStructuredCall(claudeClient()), {
     master: env.CLAUDE_MASTER_MODEL,
     localize: env.CLAUDE_LOCALIZE_MODEL,
   });
@@ -75,13 +81,15 @@ const reelDeps: ReelDeps = {
 const controller = new AbortController();
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
-    log.info(`received ${sig}, finishing current job`);
+    log.info(`received ${sig}, finishing current jobs`);
     controller.abort();
   });
 }
 
-await runLoop(db, {
-  workerId: env.WORKER_ID,
+await runLanes(db, {
+  // Never the same twice: a restarted worker must not pass for the one whose jobs were cut off.
+  workerId: `${env.WORKER_ID}-${randomBytes(3).toString("hex")}`,
+  fast: env.WORKER_FAST_LANES,
   pollMs: env.WORKER_POLL_MS,
   signal: controller.signal,
   isPermanent: (e) => e instanceof PermanentJobError || e instanceof ModelRefusalError || e instanceof Anthropic.BadRequestError,
@@ -157,5 +165,5 @@ await runLoop(db, {
     },
   },
 });
-// Close Chrome only once the current job is done, so a deploy doesn't cut off a render.
+// Close Chrome only once the current jobs are done, so a deploy doesn't cut off a render.
 await renderer.close();

@@ -1,5 +1,6 @@
 import type { Account } from "@ma/core";
 import { audit, type Db } from "../db";
+import { withLock } from "../locks";
 import { log } from "../log";
 import { type TikTokApi, TikTokApiError } from "./api";
 
@@ -12,7 +13,24 @@ export class TikTokAuthError extends Error {}
 
 type TokenAccount = Pick<Account, "id" | "owner_id" | "handle" | "token_expires_at"> & { refresh_expires_at?: string | null };
 
-/** Refresh now and store both new tokens (the old refresh token stops working). */
+/** The stored access token, if it is still good for a while. */
+async function storedToken(db: Db, accountId: string, expiresAt: string | null | undefined, now: Date): Promise<string | null> {
+  if (!expiresAt || new Date(expiresAt).getTime() - now.getTime() <= ACCESS_MARGIN_MS) return null;
+  const { data: token, error } = await db.rpc("get_account_token", { p_account_id: accountId });
+  if (error) throw new Error(`read token: ${error.message}`);
+  return (token as string | null) || null;
+}
+
+/** The same, going by what the database says now: another job, or the dashboard, may have refreshed it. */
+async function newlyStoredToken(db: Db, accountId: string, now: Date): Promise<string | null> {
+  const { data, error } = await db.from("accounts").select("token_expires_at").eq("id", accountId).maybeSingle<{ token_expires_at: string | null }>();
+  if (error) throw new Error(`read account: ${error.message}`);
+  return storedToken(db, accountId, data?.token_expires_at, now);
+}
+
+const lockOf = (accountId: string) => `tiktok-login:${accountId}`;
+
+/** Call with the account's lock held. Refresh now and store both new tokens (the old refresh token stops working). */
 export async function refreshTikTokTokens(db: Db, api: TikTokApi, account: TokenAccount, now: Date = new Date()): Promise<string> {
   const { data: refreshToken, error } = await db.rpc("get_account_refresh_token", { p_account_id: account.id });
   if (error) throw new Error(`read refresh token: ${error.message}`);
@@ -22,6 +40,9 @@ export async function refreshTikTokTokens(db: Db, api: TikTokApi, account: Token
     t = await api.refresh(refreshToken as string);
   } catch (e) {
     if (e instanceof TikTokApiError && (e.code === "invalid_grant" || e.status === 400 || e.status === 401)) {
+      // The dashboard may have used the same refresh token a moment earlier: then its new login is stored.
+      const token = await newlyStoredToken(db, account.id, now);
+      if (token) return token;
       throw new TikTokAuthError(`TikTok refused to refresh the login (${e.message}); reconnect the TikTok account`);
     }
     throw e;
@@ -43,13 +64,10 @@ export async function refreshTikTokTokens(db: Db, api: TikTokApi, account: Token
 
 /** A usable access token, refreshed first if it is about to expire. */
 export async function tiktokAccessToken(db: Db, api: TikTokApi, account: TokenAccount, now: Date = new Date()): Promise<string> {
-  const expires = account.token_expires_at ? new Date(account.token_expires_at).getTime() : 0;
-  if (expires - now.getTime() > ACCESS_MARGIN_MS) {
-    const { data: token, error } = await db.rpc("get_account_token", { p_account_id: account.id });
-    if (error) throw new Error(`read token: ${error.message}`);
-    if (token) return token as string;
-  }
-  return refreshTikTokTokens(db, api, account, now);
+  const token = await storedToken(db, account.id, account.token_expires_at, now);
+  if (token) return token;
+  // Each refresh replaces the refresh token, so two at once would disconnect the account.
+  return withLock(lockOf(account.id), async () => (await newlyStoredToken(db, account.id, now)) ?? refreshTikTokTokens(db, api, account, now));
 }
 
 /**
@@ -70,7 +88,7 @@ export async function handleRefreshTikTokTokens(db: Db, api: TikTokApi, now: Dat
     const ends = a.refresh_expires_at ? new Date(a.refresh_expires_at).getTime() : 0;
     if (ends - now.getTime() > REFRESH_WITHIN_MS) continue;
     try {
-      await refreshTikTokTokens(db, api, a, now);
+      await withLock(lockOf(a.id), () => refreshTikTokTokens(db, api, a, now));
       await db.from("accounts").update({ last_error: null }).eq("id", a.id);
       refreshed++;
     } catch (e) {

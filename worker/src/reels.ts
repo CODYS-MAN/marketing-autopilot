@@ -12,6 +12,7 @@ import {
 import type { CopyResult, Copywriter } from "./copywriter";
 import { audit, type Db } from "./db";
 import { copyContext, type GenerationConfig, must, nextSlot, PermanentJobError, warningsOf } from "./generation";
+import { withLock } from "./locks";
 import { log } from "./log";
 import type { ReelMaker } from "./render/reel";
 
@@ -128,26 +129,29 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
       captions.set(post.locale, caption);
     }
     // A Reel someone asked for isn't an alternative to the run's other candidates: it gets its own time.
-    const slot = await nextSlot(db, brief, account, "reel", deps.cfg, now(), { share: !requested });
-    const warnings = warningsOf(caption);
-    if (swipe.length) warnings.unshift(`Slide ${swipe.join(", ")} asks people to swipe. On a Reel, a swipe skips to someone else's video.`);
-    if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
-    const { error } = await db.from("variants").insert({
-      owner_id: brief.owner_id,
-      brief_id: brief.id,
-      account_id: account.id,
-      locale: post.locale,
-      platform: "instagram",
-      kind: "reel",
-      caption: caption.output.caption,
-      hashtags: caption.output.hashtags,
-      media: [{ path: reel.video, mime: "video/mp4", kind: "video" }],
-      cover_path: reel.cover,
-      status: "pending_review",
-      scheduled_at: slot?.toISOString() ?? null,
-      warnings,
+    // Jobs run side by side: take the slot and save the post before the next one looks for a slot.
+    await withLock(`slots:${account.id}`, async () => {
+      const slot = await nextSlot(db, brief, account, "reel", deps.cfg, now(), { share: !requested });
+      const warnings = warningsOf(caption);
+      if (swipe.length) warnings.unshift(`Slide ${swipe.join(", ")} asks people to swipe. On a Reel, a swipe skips to someone else's video.`);
+      if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
+      const { error } = await db.from("variants").insert({
+        owner_id: brief.owner_id,
+        brief_id: brief.id,
+        account_id: account.id,
+        locale: post.locale,
+        platform: "instagram",
+        kind: "reel",
+        caption: caption.output.caption,
+        hashtags: caption.output.hashtags,
+        media: [{ path: reel.video, mime: "video/mp4", kind: "video" }],
+        cover_path: reel.cover,
+        status: "pending_review",
+        scheduled_at: slot?.toISOString() ?? null,
+        warnings,
+      });
+      if (error && !error.message.includes("duplicate key")) throw new Error(`insert Reel: ${error.message}`);
     });
-    if (error && !error.message.includes("duplicate key")) throw new Error(`insert Reel: ${error.message}`);
   }
   await must(db.from("briefs").update({ reel_status: "ready", reel_error: null }).eq("id", brief.id).select("id").single(), "finish Reel");
   await audit(db, { owner_id: brief.owner_id, action: "reel_made", entity: "brief", entity_id: brief.id, data: { locales: Object.keys(files) } });

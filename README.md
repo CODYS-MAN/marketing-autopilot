@@ -137,7 +137,12 @@ docker build -f worker/Dockerfile -t marketing-autopilot-worker .
 docker run --env-file .env marketing-autopilot-worker
 ```
 
-The worker is a plain long-running process: don't run it in Supabase Edge Functions, which stop at 150 s. Run one or more copies; jobs are claimed with `SKIP LOCKED`, and a job whose lock is older than 15 minutes is picked up again.
+The worker is a plain long-running process: don't run it in Supabase Edge Functions, which stop at 150 s. Run **one** copy. It works in lanes (`worker/src/jobs.ts`):
+
+- **One slow lane** for templates, playbook posts, Reels and blog articles, one job at a time.
+- **Three fast lanes** for everything else: captions, publishing, stats, UGC email. `WORKER_FAST_LANES` changes the number, which also caps how many jobs talk to Claude at once.
+
+A running job renews its lock every minute. One that hasn't for 5 minutes was cut off (a crash or a deploy) and starts again. Picking posting times and refreshing TikTok logins use locks inside the process (`worker/src/locks.ts`), so a second copy would need those moved to the database first.
 
 ## Security notes
 

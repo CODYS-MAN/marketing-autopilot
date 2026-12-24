@@ -6,8 +6,22 @@ export type HandlerResult = void | { type: "done" } | { type: "retry"; reason: s
 
 export type Handler = (job: Job, ctx: { attempt: number; maxAttempts: number }) => Promise<HandlerResult>;
 
+/**
+ * Jobs that take many minutes, or need the slide browser or ffmpeg. They run one at a time in the slow
+ * lane, so a person's own upload, an approval or a post that is due never waits behind them.
+ */
+export const SLOW_JOBS: readonly JobType[] = ["build_template", "generate_playbook_posts", "make_reel", "blog_find_topics", "blog_write_article"];
+
+/** A running job renews its lock this often… */
+const HEARTBEAT_MS = 60_000;
+/** …and one that hasn't for this long was cut off (crash, deploy) and is started again. */
+const STALE_AFTER = "5 minutes";
+
 export interface LoopOptions {
   workerId: string;
+  /** Only take these jobs (default: every type with a handler). */
+  types?: JobType[];
+  heartbeatMs?: number;
   pollMs: number;
   handlers: Partial<Record<JobType, Handler>>;
   /** Called when a job fails for good. */
@@ -16,16 +30,34 @@ export interface LoopOptions {
   signal?: AbortSignal;
 }
 
-export async function claimJob(db: Db, workerId: string): Promise<Job | null> {
-  const { data, error } = await db.rpc("claim_job", { p_worker: workerId });
+export async function claimJob(db: Db, workerId: string, types: JobType[]): Promise<Job | null> {
+  const { data, error } = await db.rpc("claim_job", { p_worker: workerId, p_types: types, p_stale_after: STALE_AFTER });
   if (error) throw new Error(`claim_job: ${error.message}`);
   const rows = (data ?? []) as Job[];
   return rows[0] ?? null;
 }
 
 async function finish(db: Db, job: Job, patch: Record<string, unknown>) {
-  const { error } = await db.from("jobs").update({ locked_at: null, locked_by: null, ...patch }).eq("id", job.id);
+  // Only while the job is still ours: another lane may have taken it over if our lock ran out.
+  const { error } = await db
+    .from("jobs")
+    .update({ locked_at: null, locked_by: null, ...patch })
+    .eq("id", job.id)
+    .eq("locked_by", job.locked_by ?? "");
   if (error) log.error("failed to update job", { job: job.id, error: error.message });
+}
+
+/** Keeps the job's lock fresh until the returned function is called. */
+function keepLocked(db: Db, job: Job, everyMs: number): () => void {
+  const timer = setInterval(async () => {
+    try {
+      const { error } = await db.from("jobs").update({ locked_at: new Date().toISOString() }).eq("id", job.id).eq("locked_by", job.locked_by ?? "");
+      if (error) log.warn("failed to renew job lock", { job: job.id, error: error.message });
+    } catch (e) {
+      log.warn("failed to renew job lock", { job: job.id, error: (e as Error).message });
+    }
+  }, everyMs);
+  return () => clearInterval(timer);
 }
 
 /** Tells the dashboard which step a long job is on. */
@@ -52,8 +84,11 @@ export async function runOne(db: Db, job: Job, opts: LoopOptions): Promise<void>
     return;
   }
   const started = Date.now();
+  const release = keepLocked(db, job, opts.heartbeatMs ?? HEARTBEAT_MS);
   try {
-    const r = (await handler(job, ctx)) ?? { type: "done" as const };
+    const r = (await Promise.resolve()
+      .then(() => handler(job, ctx))
+      .finally(release)) ?? { type: "done" as const };
     if (r.type === "done") {
       await finish(db, job, { status: "done", last_error: null });
       log.info("job done", { job: job.id, type: job.type, ms: Date.now() - started });
@@ -80,18 +115,37 @@ export async function runOne(db: Db, job: Job, opts: LoopOptions): Promise<void>
   }
 }
 
-/** Poll the jobs table forever (until aborted). One job at a time per process; run more processes to scale. */
+/**
+ * One slow lane, and `fast` lanes for everything else. All share this process, whose locks (locks.ts)
+ * keep them apart, so run a single worker. It also caps how many jobs talk to Claude at once.
+ */
+export async function runLanes(db: Db, opts: LoopOptions & { fast: number }): Promise<void> {
+  const types = Object.keys(opts.handlers) as JobType[];
+  const quick = types.filter((t) => !SLOW_JOBS.includes(t));
+  await Promise.all([
+    runLoop(db, { ...opts, workerId: `${opts.workerId}:slow`, types: types.filter((t) => SLOW_JOBS.includes(t)) }),
+    ...Array.from({ length: opts.fast }, (_, i) => runLoop(db, { ...opts, workerId: `${opts.workerId}:fast-${i + 1}`, types: quick })),
+  ]);
+}
+
+/** Poll the jobs table forever (until aborted), one job at a time. */
 export async function runLoop(db: Db, opts: LoopOptions): Promise<void> {
-  log.info("worker started", { worker: opts.workerId, types: Object.keys(opts.handlers) });
+  const types = opts.types ?? (Object.keys(opts.handlers) as JobType[]);
+  log.info("worker started", { worker: opts.workerId, types });
   while (!opts.signal?.aborted) {
     let job: Job | null = null;
     try {
-      job = await claimJob(db, opts.workerId);
+      job = await claimJob(db, opts.workerId, types);
     } catch (e) {
       log.error("claim failed", { error: (e as Error).message });
     }
     if (job) {
-      await runOne(db, job, opts);
+      try {
+        await runOne(db, job, opts);
+      } catch (e) {
+        // One job must not take the others down with it.
+        log.error("job crashed", { job: job.id, type: job.type, error: (e as Error).message });
+      }
       continue; // drain the queue before sleeping
     }
     await new Promise<void>((resolve) => {

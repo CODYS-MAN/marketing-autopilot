@@ -11,6 +11,8 @@ const EnvSchema = z.object({
   IG_GRAPH_VERSION: z.string().default("v27.0"),
   WORKER_ID: z.string().default(`worker-${process.pid}`),
   WORKER_POLL_MS: z.coerce.number().int().positive().default(5000),
+  /** Quick jobs (captions, publishing, stats…) run this many at once, next to one slow job. */
+  WORKER_FAST_LANES: z.coerce.number().int().min(1).max(8).default(3),
   /** Signed Storage URL lifetime handed to Instagram for media fetches. */
   MEDIA_URL_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
   /** Minimum minutes between "now" and an auto-assigned slot, so there is time to review. */

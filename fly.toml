@@ -5,13 +5,14 @@ app = "flashblock-worker"
 # Close to the Supabase database (eu-west-1, Ireland).
 primary_region = "lhr"
 
-# On a deploy or restart the worker stops taking jobs and finishes the one it is on.
+# On a deploy or restart the worker stops taking jobs and finishes those it is on. A job cut
+# off after 5 minutes starts again by itself about 5 minutes later.
 kill_signal = "SIGTERM"
 kill_timeout = 300
 
-# 512 MB is enough: a carousel run peaked at about 310 MB in a local test, and
-# making a Reel at about 300 MB (the slide browser is closed first). Spare memory on disk,
-# so an unusually big render slows down instead of crashing.
+# 2 GB: a slow job (slides about 310 MB, a Reel about 300 MB in a local test) runs next to quick ones,
+# and sending a TikTok video holds the whole file in memory (300 MB at most, one at a time).
+# Spare memory on disk, so an unusually big render slows down instead of crashing.
 swap_size_mb = 512
 
 [build]
@@ -24,5 +25,5 @@ swap_size_mb = 512
   policy = "always"
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "512mb"
+  size = "shared-cpu-2x"
+  memory = "2gb"
