@@ -1,7 +1,7 @@
 import type { Job } from "@ma/core";
 import { describe, expect, it } from "vitest";
 import type { Db } from "./db";
-import { runOne } from "./jobs";
+import { progressReporter, runOne } from "./jobs";
 
 /** Records `from(table).update(patch).eq(col, val)` calls. */
 function fakeDb() {
@@ -22,7 +22,7 @@ function fakeDb() {
 const job = (over: Partial<Job> = {}): Job => ({
   id: 1, owner_id: "u", type: "publish_variant", payload: { variant_id: "v" }, status: "running",
   run_at: new Date().toISOString(), attempts: 1, max_attempts: 3, locked_at: null, locked_by: "w",
-  last_error: null, dedupe_key: null, created_at: new Date().toISOString(), ...over,
+  last_error: null, dedupe_key: null, progress: null, created_at: new Date().toISOString(), ...over,
 });
 
 describe("runOne", () => {
@@ -67,5 +67,18 @@ describe("runOne", () => {
       handlers: { publish_variant: async () => { throw new Perm("bad input"); } },
     });
     expect(updates[0]!.patch).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("progressReporter", () => {
+  it("saves the step, when it started and the count", async () => {
+    const { db, updates } = fakeDb();
+    await progressReporter(db, job())("slides", { done: 1, of: 6 });
+    expect(updates[0]!.table).toBe("jobs");
+    expect(updates[0]!.patch.progress).toMatchObject({ step: "slides", done: 1, of: 6, at: expect.any(String) });
+  });
+  it("doesn't fail the job when the report can't be saved", async () => {
+    const db = { from: () => { throw new Error("offline"); } } as unknown as Db;
+    await expect(progressReporter(db, job())("design")).resolves.toBeUndefined();
   });
 });

@@ -16,8 +16,8 @@ const ALLOWED: Record<string, "image" | "video"> = {
 /** Instagram's limits for reels published through the API. */
 const REEL_MIN_S = 3;
 const REEL_MAX_S = 15 * 60;
-/** Supabase's default upload limit; the project's own limit may be higher. */
-const STORAGE_DEFAULT_LIMIT_MB = 50;
+/** The media bucket's own limit (see the storage migration). Supabase's project-wide limit must allow it too. */
+const MAX_FILE_MB = 300;
 /** Where in the video the frames are taken (share of its length). The first is the default cover. */
 const FRAME_AT = [0.02, 0.33, 0.66, 0.95];
 
@@ -81,7 +81,7 @@ function forget(reel: Reel | null) {
 /** Supabase answers "The object exceeded the maximum allowed size" when a file is over the limit. */
 function uploadMessage(name: string, message: string) {
   return /maximum allowed size|too large|413/i.test(message)
-    ? `${name} is larger than your storage's upload limit (${STORAGE_DEFAULT_LIMIT_MB} MB unless you raised it). Export a smaller file, or raise the limit in Supabase → Storage → Settings.`
+    ? `${name} is larger than Supabase allows for this project. In Supabase, open Storage → Settings and set the global file size limit to ${MAX_FILE_MB} MB, then try again.`
     : `${name}: ${message}`;
 }
 
@@ -99,6 +99,7 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
   const [customCover, setCustomCover] = useState<{ file: File; url: string } | null>(null);
 
   const bad = files.filter((f) => !ALLOWED[f.type]);
+  const tooBig = files.find((f) => f.size > MAX_FILE_MB * 1_048_576);
   const videos = files.filter((f) => ALLOWED[f.type] === "video").length;
   const kind = files.length > 1 ? "carousel" : videos ? "reel" : files.length ? "image" : null;
   const reelError =
@@ -114,14 +115,11 @@ export function UploadForm({ userId, accounts }: { userId: string; accounts: Acc
       ? "At most 10 items in a carousel."
       : bad.length
         ? `Instagram accepts JPEG images and MP4/MOV video only (${bad.map((f) => f.name).join(", ")}).`
-        : reelError;
+        : tooBig
+          ? `${tooBig.name} is ${(tooBig.size / 1_048_576).toFixed(0)} MB. Files can be up to ${MAX_FILE_MB} MB.`
+          : reelError;
   const reelWarnings: string[] = [];
   if (kind === "reel" && files[0]) {
-    const mb = files[0].size / 1_048_576;
-    if (mb > STORAGE_DEFAULT_LIMIT_MB)
-      reelWarnings.push(
-        `${mb.toFixed(0)} MB is over Supabase's default upload limit of ${STORAGE_DEFAULT_LIMIT_MB} MB. If the upload fails, export a smaller file or raise the limit in Supabase → Storage → Settings.`,
-      );
     if (reel && reel.width && Math.abs(reel.width / reel.height - 9 / 16) > 0.02)
       reelWarnings.push(
         `The video is ${reel.width}×${reel.height}, not 9:16. Reels fill the screen at 9:16 (e.g. 1080×1920); other shapes get cropped or bars.`,

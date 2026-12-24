@@ -40,7 +40,7 @@ When you choose **Connect Instagram** in the dashboard, log in with Facebook, pi
 3. Under **Authentication → URL configuration**, set **Site URL** to your dashboard URL, and add `https://<domain>/auth/callback` to **Redirect URLs**.
 4. Under **Authentication → Providers → Email**, keep magic links on. Turn off "Allow new users to sign up" once your own user exists, or rely on `ALLOWED_EMAILS`.
 5. Under **Project Settings → API keys**, copy the publishable key into `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, the secret key into `SUPABASE_SERVICE_ROLE_KEY`, and the URL into both `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_URL`.
-6. Storage: Instagram fetches media from the signed URLs the worker creates, so the project URL must be publicly reachable. The hosted Supabase URL is.
+6. Storage: set **Global file size limit** to 300 MB in Storage → Settings (needs the Pro plan; Free stops at 50 MB). Videos are deleted once all their posts are published. Instagram fetches media from the signed URLs the worker creates, so the project URL must be publicly reachable. The hosted Supabase URL is.
 
 ## 4. Claude API
 

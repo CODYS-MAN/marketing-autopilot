@@ -2,11 +2,13 @@ import { coveredPainPoints, noPainPointsReason, type Playbook, type VariantStatu
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { ProgressBar } from "@/components/progress-bar";
 import { Working } from "@/components/spinner";
 import { requireBrand } from "@/lib/auth";
 import { flattenPainPoints, kitSummary, loadAudiences, loadVisualKit, scheduleLabel, TEMPLATE_LABEL } from "@/lib/playbooks";
+import { loadRunProgress, loadTemplateProgress } from "@/lib/progress";
 import { PlaybookSwitch } from "../playbook-switch";
-import { DeletePlaybookButton, GenerateNowButton, LookSection, SettingsForm, TemplateActions } from "./forms";
+import { DeletePlaybookButton, GenerateNowButton, LookProvider, LookSection, SettingsForm, TemplateActions, TemplateIntro } from "./forms";
 
 type RunBrief = {
   id: string;
@@ -35,13 +37,9 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
     .order("created_at", { ascending: false })
     .limit(40)
     .returns<RunBrief[]>();
-  // Runs you started that the worker hasn't finished yet (no candidates to show for them yet).
-  const { count: liveRuns } = await supabase
-    .from("jobs")
-    .select("id", { count: "exact", head: true })
-    .eq("type", "generate_playbook_posts")
-    .in("status", ["queued", "running"])
-    .eq("payload->>playbook_id", p.id);
+  const locales = [...new Set((accounts ?? []).filter((a) => p.target_account_ids.includes(a.id)).map((a) => a.locale as string))];
+  const generating = (briefs ?? []).filter((b) => b.status === "generating").map((b) => b.candidate_group);
+  const [building, writing] = await Promise.all([loadTemplateProgress(supabase, p), loadRunProgress(supabase, p, { generating, locales, painPoints: covered.length })]);
 
   const paths = [...p.reference_media, ...p.template_sample].map((m) => m.path);
   const { data: signed } = paths.length ? await supabase.storage.from("media").createSignedUrls(paths, 3600) : { data: [] };
@@ -54,13 +52,11 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
     const key = b.candidate_group ?? b.id;
     runs.set(key, [...(runs.get(key) ?? []), b]);
   }
-  const writing = (liveRuns ?? 0) > 0 || (briefs ?? []).some((b) => b.status === "generating");
-  const busy = p.template_status === "building" || writing;
   const timezones = Intl.supportedValuesOf("timeZone");
 
   return (
     <div className="space-y-6">
-      {busy && <AutoRefresh ms={5000} />}
+      {(building || writing) && <AutoRefresh ms={5000} />}
       <datalist id="timezones">
         {timezones.map((tz) => (
           <option key={tz} value={tz} />
@@ -82,71 +78,69 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
         </div>
       </div>
 
-      <section className="card space-y-3">
-        <h2 className="font-semibold">1. Look</h2>
-        <LookSection playbook={p} userId={user.id} kit={kit}>
-          {p.reference_media.length > 0 && (
+      <LookProvider playbook={p}>
+        <section className="card space-y-3">
+          <h2 className="font-semibold">1. Look</h2>
+          <LookSection playbook={p} userId={user.id} kit={kit}>
+            {p.reference_media.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto">
+                {p.reference_media.map((m) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={m.path} src={url(m.path)} alt="" className="h-48 rounded border border-zinc-200" />
+                ))}
+              </div>
+            )}
+          </LookSection>
+        </section>
+
+        <section className="card space-y-4">
+          <h2 className="font-semibold">2. Brief and schedule</h2>
+          <SettingsForm playbook={p} accounts={accounts ?? []} audiences={audiences} />
+        </section>
+
+        <section className="card space-y-3">
+          <h2 className="font-semibold">3. Template</h2>
+          <TemplateIntro />
+          {p.template && p.template_status !== "building" && (p.template_look ?? "reference") !== p.look_source && (
+            <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+              This template was made from {p.look_source === "brand_kit" ? "the reference carousel" : "the brand kit"}. Rebuild it to use{" "}
+              {p.look_source === "brand_kit" ? "the brand kit" : "the reference carousel"}; until then new posts keep this look.
+            </p>
+          )}
+          {building && (
+            <>
+              <ProgressBar track={building} />
+              <p className="help">You can leave this page: the template keeps building.</p>
+            </>
+          )}
+          {p.template_error && (
+            <p className={`rounded p-2 text-sm ${p.template_status === "failed" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
+              {p.template_error}
+            </p>
+          )}
+          {p.template && (
+            <>
+              <p className="text-sm">
+                <span className="font-medium">Style: </span>
+                {p.template.style_summary}
+              </p>
+              <p className="text-xs text-zinc-500">
+                Layouts: {p.template.layouts.map((l) => `${l.name} (${l.role})`).join(", ")} · {p.template.slide_count.min}–
+                {p.template.slide_count.max} slides
+              </p>
+            </>
+          )}
+          {p.template_sample.length > 0 && (
             <div className="flex gap-2 overflow-x-auto">
-              {p.reference_media.map((m) => (
+              {p.template_sample.map((m) => (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img key={m.path} src={url(m.path)} alt="" className="h-48 rounded border border-zinc-200" />
+                <img key={m.path} src={url(m.path)} alt="" className="h-72 rounded border border-zinc-200" />
               ))}
             </div>
           )}
-        </LookSection>
-      </section>
-
-      <section className="card space-y-4">
-        <h2 className="font-semibold">2. Brief and schedule</h2>
-        <SettingsForm playbook={p} accounts={accounts ?? []} audiences={audiences} />
-      </section>
-
-      <section className="card space-y-3">
-        <h2 className="font-semibold">3. Template</h2>
-        <p className="text-sm text-zinc-500">
-          {p.look_source === "brand_kit"
-            ? "Claude designs a slide template from your brand kit and design prompt, then renders a sample carousel and improves it."
-            : "Claude studies the reference and builds a slide template, then renders a sample carousel and corrects it against the reference."}{" "}
-          Approve it once; every future carousel uses it.
-        </p>
-        {p.template && p.template_status !== "building" && (p.template_look ?? "reference") !== p.look_source && (
-          <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
-            This template was made from {p.look_source === "brand_kit" ? "the reference carousel" : "the brand kit"}. Rebuild it to use{" "}
-            {p.look_source === "brand_kit" ? "the brand kit" : "the reference carousel"}; until then new posts keep this look.
-          </p>
-        )}
-        {p.template_status === "building" && (
-          <p className="text-sm text-zinc-600">
-            <Working>Building… this takes a few minutes. The page refreshes on its own.</Working>
-          </p>
-        )}
-        {p.template_error && (
-          <p className={`rounded p-2 text-sm ${p.template_status === "failed" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
-            {p.template_error}
-          </p>
-        )}
-        {p.template && (
-          <>
-            <p className="text-sm">
-              <span className="font-medium">Style: </span>
-              {p.template.style_summary}
-            </p>
-            <p className="text-xs text-zinc-500">
-              Layouts: {p.template.layouts.map((l) => `${l.name} (${l.role})`).join(", ")} · {p.template.slide_count.min}–
-              {p.template.slide_count.max} slides
-            </p>
-          </>
-        )}
-        {p.template_sample.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto">
-            {p.template_sample.map((m) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={m.path} src={url(m.path)} alt="" className="h-72 rounded border border-zinc-200" />
-            ))}
-          </div>
-        )}
-        <TemplateActions playbook={p} kitReady={kit !== null} />
-      </section>
+          <TemplateActions playbook={p} kitReady={kit !== null} />
+        </section>
+      </LookProvider>
 
       <section className="card space-y-3">
         <h2 className="font-semibold">4. Runs</h2>
@@ -180,11 +174,12 @@ export default async function PlaybookPage({ params }: PageProps<"/playbooks/[id
         {!p.active && (
           <p className="text-sm text-zinc-500">The playbook is paused. You can still make one set of candidates by hand.</p>
         )}
-        <GenerateNowButton playbook={p} />
+        <GenerateNowButton playbook={p} writing={!!writing} />
         {writing && (
-          <p className="text-sm text-zinc-600">
-            <Working>Writing candidates… they appear below and in the review queue. This page refreshes on its own.</Working>
-          </p>
+          <>
+            <ProgressBar track={writing} />
+            <p className="help">You can leave this page. Finished candidates appear below and in the review queue.</p>
+          </>
         )}
         {runs.size > 0 && (
           <div className="divide-y divide-zinc-100 rounded border border-zinc-200">

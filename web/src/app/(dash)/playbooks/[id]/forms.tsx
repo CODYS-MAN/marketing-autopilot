@@ -1,7 +1,7 @@
 "use client";
-import type { Playbook } from "@ma/core";
+import type { LookSource, Playbook } from "@ma/core";
 import Link from "next/link";
-import { type ReactNode, useActionState, useState } from "react";
+import { createContext, type ReactNode, useActionState, useContext, useState } from "react";
 import { FilePicker } from "@/components/file-picker";
 import { keepValues } from "@/components/keep-values";
 import { Spinner } from "@/components/spinner";
@@ -248,9 +248,25 @@ function safeName(name: string) {
 }
 
 /** Step 1: copy a carousel, or let Claude design from the brand kit. `children` shows the uploaded slides. */
+type LookDraft = { look: LookSource; setLook: (l: LookSource) => void; designPrompt: string; setDesignPrompt: (s: string) => void };
+const LookContext = createContext<LookDraft | null>(null);
+
+/** What step 1 shows right now, saved or not, so that step 3 builds exactly that. */
+export function LookProvider({ playbook: p, children }: { playbook: Playbook; children: ReactNode }) {
+  const [look, setLook] = useState(p.look_source);
+  const [designPrompt, setDesignPrompt] = useState(p.design_prompt);
+  return <LookContext value={{ look, setLook, designPrompt, setDesignPrompt }}>{children}</LookContext>;
+}
+
+function useLook(): LookDraft {
+  const draft = useContext(LookContext);
+  if (!draft) throw new Error("useLook needs a LookProvider");
+  return draft;
+}
+
 export function LookSection({ playbook: p, userId, kit, children }: { playbook: Playbook; userId: string; kit: string | null; children: ReactNode }) {
   const [r, action] = useActionState<ActionResult, FormData>(saveLook, {});
-  const [look, setLook] = useState(p.look_source);
+  const { look, setLook, designPrompt, setDesignPrompt } = useLook();
   const count = p.reference_media.length;
   return (
     <div className="space-y-4">
@@ -302,7 +318,8 @@ export function LookSection({ playbook: p, userId, kit, children }: { playbook: 
               id="design_prompt"
               name="design_prompt"
               className="input min-h-32 text-sm"
-              defaultValue={p.design_prompt}
+              value={designPrompt}
+              onChange={(e) => setDesignPrompt(e.target.value)}
               maxLength={4000}
               placeholder={
                 "How the slides should look and feel, in a few sentences.\n\n" +
@@ -390,20 +407,39 @@ function ReferenceUploader({ playbookId, userId, count }: { playbookId: string; 
   );
 }
 
+/** What building a template does, for the look chosen in step 1. */
+export function TemplateIntro() {
+  return (
+    <p className="text-sm text-zinc-500">
+      {useLook().look === "brand_kit"
+        ? "Claude designs a slide template from your brand kit and design prompt, then renders a sample carousel and improves it."
+        : "Claude studies the reference and builds a slide template, then renders a sample carousel and corrects it against the reference."}{" "}
+      Approve it once; every future carousel uses it.
+    </p>
+  );
+}
+
 export function TemplateActions({ playbook: p, kitReady }: { playbook: Playbook; kitReady: boolean }) {
   const [buildR, build] = useActionState<ActionResult, FormData>(requestTemplateBuild, {});
   const [approveR, approve] = useActionState<ActionResult, FormData>(approveTemplate, {});
+  const { look, designPrompt } = useLook();
+  const fromKit = look === "brand_kit";
   const hasTemplate = !!p.template;
-  const missing =
-    p.look_source === "brand_kit"
-      ? kitReady
-        ? null
-        : "Fill in the brand kit first."
-      : p.reference_media.length
-        ? null
-        : "Choose the look in step 1 first: upload reference slides, or save “Use the brand kit”.";
+  const missing = fromKit
+    ? kitReady
+      ? null
+      : "Your brand kit is empty. Add colors, a font or a logo there first."
+    : p.reference_media.length
+      ? null
+      : "In step 1, upload the slides of a reference carousel or choose “Use the brand kit and a design prompt”.";
+  const unsaved = look !== p.look_source || (fromKit && designPrompt.trim() !== p.design_prompt);
   return (
     <div className="space-y-3">
+      {!hasTemplate && p.template_status !== "building" && !missing && (
+        <p className="text-sm text-zinc-700">
+          {fromKit ? "Ready to build from your brand kit" + (designPrompt.trim() ? " and design prompt." : ". Without a design prompt, Claude decides the look.") : "Ready to build from your reference slides."}
+        </p>
+      )}
       {p.template_status === "ready" && (
         <form action={approve} className="flex items-center gap-3">
           <input type="hidden" name="id" value={p.id} />
@@ -416,23 +452,27 @@ export function TemplateActions({ playbook: p, kitReady }: { playbook: Playbook;
       {p.template_status !== "building" && (
         <form action={build} className="space-y-2">
           <input type="hidden" name="id" value={p.id} />
+          <input type="hidden" name="look_source" value={look} />
+          {fromKit && <input type="hidden" name="design_prompt" value={designPrompt} />}
           {hasTemplate && (
             <textarea
               name="note"
               className="input min-h-16 text-sm"
               placeholder={
-                p.look_source === "brand_kit"
+                fromKit
                   ? "What should change? e.g. bigger hook text, more empty space, show the app on slide 3. Leave empty for a completely new design."
                   : "What should change? e.g. bigger hook text, match the yellow exactly, less padding at the top"
               }
             />
           )}
           <div className="flex items-center gap-3">
-            <SubmitButton disabled={!!missing} pendingText="Queuing…">
+            <SubmitButton className={hasTemplate ? "btn" : "btn-primary"} disabled={!!missing} pendingText="Starting…">
               {hasTemplate ? "Rebuild template" : "Build template"}
             </SubmitButton>
-            {missing && <span className="text-sm text-zinc-500">{missing}</span>}
-            <Msg r={buildR} />
+            {missing && <span className="text-sm text-amber-800">{missing}</span>}
+            {!missing && unsaved && <span className="text-sm text-zinc-500">This also saves your choice in step 1.</span>}
+            {/* While it builds the progress bar says so; afterwards "Building…" would be wrong. */}
+            <Msg r={{ error: buildR.error }} />
           </div>
         </form>
       )}
@@ -440,7 +480,7 @@ export function TemplateActions({ playbook: p, kitReady }: { playbook: Playbook;
   );
 }
 
-export function GenerateNowButton({ playbook: p }: { playbook: Playbook }) {
+export function GenerateNowButton({ playbook: p, writing }: { playbook: Playbook; writing: boolean }) {
   const [r, action] = useActionState<ActionResult, FormData>(generateNow, {});
   return (
     <form action={action} className="flex items-center gap-3">
@@ -448,8 +488,12 @@ export function GenerateNowButton({ playbook: p }: { playbook: Playbook }) {
       <SubmitButton className="btn-primary" disabled={p.template_status !== "approved"} pendingText="Queuing…">
         Generate candidates now
       </SubmitButton>
-      {p.template_status !== "approved" && <span className="text-sm text-zinc-500">Approve a template in step 3 first.</span>}
-      <Msg r={r} />
+      {p.template_status !== "approved" && (
+        <span className="text-sm text-zinc-500">
+          {p.template_status === "building" ? "You can start once the template in step 3 is built and you approve it." : "Approve a template in step 3 first."}
+        </span>
+      )}
+      <Msg r={writing ? r : { error: r.error }} />
     </form>
   );
 }

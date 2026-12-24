@@ -15,14 +15,17 @@ import {
   type Playbook,
   type PlaybookMedia,
   playbookDueDate,
+  type RunStep,
   type Slide,
   type SlideIssue,
   type TemplateBuildOutput,
+  type TemplateStep,
 } from "@ma/core";
 import type { StructuredStream } from "../claude";
 import { imageBlock } from "../claude";
 import { audit, type Db } from "../db";
 import { PermanentJobError } from "../generation";
+import type { ReportProgress } from "../jobs";
 import { log } from "../log";
 import type { RenderedSlide, SlideRenderer } from "../render/renderer";
 import { buildTemplate, type DesignerModels, type ImageRef, refineTemplate, transcreateSlides, writeCandidates } from "./designer";
@@ -77,13 +80,18 @@ function overflowNotes(rendered: RenderedSlide[]): { slide: number; fields: stri
 // build_template
 // ---------------------------------------------------------------------------
 
-export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playbook_id: string }): Promise<void> {
+export async function handleBuildTemplate(
+  deps: PlaybookDeps,
+  payload: { playbook_id: string },
+  report: ReportProgress<TemplateStep> = async () => {},
+): Promise<void> {
   const { db } = deps;
   const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
   if (pb.template_status !== "building") {
     log.info("playbook not waiting for a template build; skipping", { playbook: pb.id, status: pb.template_status });
     return;
   }
+  await report("design");
   const fromKit = pb.look_source === "brand_kit";
   if (!fromKit && pb.reference_media.length === 0) throw new PermanentJobError("Add reference slides before building a template");
   const brand = await must<Brand>(db.from("brands").select("*").eq("id", pb.brand_id).maybeSingle(), "load brand");
@@ -116,8 +124,10 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
   };
 
   let { output, issues } = await buildTemplate(call, deps.models, input);
+  await report("sample");
   let rendered = await renderBuild(output);
   if (deps.refine) {
+    await report("improve");
     const refined = await refineTemplate(call, deps.models, {
       ...input,
       current: output,
@@ -128,6 +138,7 @@ export async function handleBuildTemplate(deps: PlaybookDeps, payload: { playboo
     if (refined.issues.length <= issues.length) {
       output = refined.output;
       issues = refined.issues;
+      await report("finish");
       rendered = await renderBuild(output);
     }
   }
@@ -167,6 +178,7 @@ type PainPointWithAudience = { id: string; description: string; active: boolean;
 export async function handleGeneratePlaybookPosts(
   deps: PlaybookDeps,
   payload: { playbook_id: string; run_key: string; pain_point_id?: string; scheduled?: boolean },
+  report: ReportProgress<RunStep> = async () => {},
 ): Promise<void> {
   const { db } = deps;
   const pb = await must<Playbook>(db.from("playbooks").select("*").eq("id", payload.playbook_id).maybeSingle(), "load playbook");
@@ -215,6 +227,7 @@ export async function handleGeneratePlaybookPosts(
     "load run briefs",
   );
   if (briefs.length === 0) {
+    await report("write");
     // Avoid repeats: earlier carousels about the same pain point, or else from this playbook.
     const recentQuery = db.from("briefs").select("title, notes");
     const recent = await must<{ title: string; notes: string }[]>(
@@ -261,12 +274,13 @@ export async function handleGeneratePlaybookPosts(
   // 2. Render each candidate per locale, then hand it to the caption pipeline.
   const locales = [...new Set(accounts.map((a) => a.locale))];
   const handleFor = (locale: string) => accounts.find((a) => a.locale === locale)?.handle ?? "";
-  for (const brief of briefs) {
+  for (const [i, brief] of briefs.entries()) {
     if (brief.status !== "generating" || !brief.slides) continue;
     const localeMedia: Record<string, MediaItem[]> = { ...brief.locale_media };
     const warnings: string[] = [];
-    for (const locale of locales) {
+    for (const [j, locale] of locales.entries()) {
       if (localeMedia[locale]?.length) continue;
+      await report("slides", { done: i * locales.length + j, of: briefs.length * locales.length });
       let slides: Slide[] = brief.slides;
       if (!isMasterLocale(locale)) {
         const t = await transcreateSlides(deps.claude(), deps.models, {

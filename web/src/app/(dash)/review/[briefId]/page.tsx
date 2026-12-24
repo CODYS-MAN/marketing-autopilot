@@ -7,6 +7,15 @@ import Link from "next/link";
 import { ReelSection } from "./reel-section";
 import { ApproveAllButton, PickCandidateButton, RejectSetButton, VariantCard } from "./variant-card";
 
+/** Shown where a video was, once all its posts are out. */
+function VideoGone() {
+  return (
+    <p className="flex max-w-64 items-center rounded bg-zinc-100 p-4 text-sm text-zinc-600">
+      The video was published and then deleted from storage to save space. You can still watch it in the posts below.
+    </p>
+  );
+}
+
 export default async function BriefReview({ params }: PageProps<"/review/[briefId]">) {
   const { briefId } = await params;
   const { supabase } = await requireBrand();
@@ -48,7 +57,8 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
     localeMedia.length > 1 ? localeMedia.map(([locale, media]) => ({ label: locale, media })) : [{ label: null, media: brief.media }];
 
   // Short-lived signed URLs for previews (RLS: only the owner's folder).
-  const reels = Object.entries(brief.reel_media ?? {});
+  const videosGone = brief.videos_deleted_at !== null;
+  const reels = videosGone ? [] : Object.entries(brief.reel_media ?? {});
   const paths = [
     ...new Set([
       ...rows.flatMap((r) => r.media.map((m) => m.path)),
@@ -128,7 +138,9 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
             {row.label && <div className="mb-1 text-xs font-medium text-zinc-500">{row.label}</div>}
             <div className="flex gap-3 overflow-x-auto">
               {row.media.map((m) =>
-                m.kind === "video" ? (
+                m.kind === "video" && videosGone ? (
+                  <VideoGone key={m.path} />
+                ) : m.kind === "video" ? (
                   <video key={m.path} src={urlOf(m.path)} controls className="h-64 rounded bg-black" />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -155,7 +167,8 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
         )}
       </div>
 
-      {brief.status === "ready" && (igCarousels.length > 0 || videos.length > 0) && (
+      {videosGone && brief.media_kind === "carousel" && <VideoGone />}
+      {brief.status === "ready" && !videosGone && (igCarousels.length > 0 || videos.length > 0) && (
         <ReelSection
           briefId={brief.id}
           status={brief.reel_status}

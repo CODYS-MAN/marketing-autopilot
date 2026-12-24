@@ -1,4 +1,5 @@
 import type { Slide } from "./playbook";
+import type { JobProgress } from "./progress";
 import type { PostingSlot } from "./slotting";
 import type { VariantStatus } from "./status";
 
@@ -143,6 +144,8 @@ export interface Brief {
   reel_error: string | null;
   /** The finished Reel per locale. */
   reel_media: Record<string, ReelFiles>;
+  /** The videos were deleted from storage because every post using them is out. */
+  videos_deleted_at: string | null;
   created_at: string;
 }
 
@@ -250,6 +253,8 @@ export interface Job<T extends JobType = JobType> {
   locked_by: string | null;
   last_error: string | null;
   dedupe_key: string | null;
+  /** Set by the worker while a long job runs. */
+  progress: JobProgress | null;
   created_at: string;
 }
 

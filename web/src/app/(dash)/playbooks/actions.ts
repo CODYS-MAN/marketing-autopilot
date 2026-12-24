@@ -178,12 +178,22 @@ export async function requestTemplateBuild(_prev: ActionResult, form: FormData):
   return run(async (ctx) => {
     const pb = await loadPlaybook(ctx, z.string().uuid().parse(form.get("id")));
     const note = z.string().trim().max(2000).parse(form.get("note") ?? "");
-    if (pb.look_source === "reference" && pb.reference_media.length === 0) throw new Error("Upload the reference carousel first");
-    if (pb.look_source === "brand_kit" && !hasVisualKit(await loadVisualKit(ctx.supabase, ctx.brand))) {
+    // The button builds what step 1 shows, whether or not that was saved.
+    const s = Look.parse({ id: pb.id, look_source: form.get("look_source") ?? pb.look_source, design_prompt: form.get("design_prompt") ?? undefined });
+    if (s.look_source === "reference" && pb.reference_media.length === 0) throw new Error("Upload the reference carousel first");
+    if (s.look_source === "brand_kit" && !hasVisualKit(await loadVisualKit(ctx.supabase, ctx.brand))) {
       throw new Error("The brand kit is empty. Add colors, a font or a logo on the Brand kit page first");
     }
     if (pb.template_status === "building") throw new Error("A template is already being built");
-    const { error } = await ctx.supabase.from("playbooks").update({ template_status: "building", template_note: note || null }).eq("id", pb.id);
+    const { error } = await ctx.supabase
+      .from("playbooks")
+      .update({
+        look_source: s.look_source,
+        ...(s.design_prompt === undefined ? {} : { design_prompt: s.design_prompt }),
+        template_status: "building",
+        template_note: note || null,
+      })
+      .eq("id", pb.id);
     if (error) throw new Error(error.message);
     const { error: jobErr } = await ctx.supabase.from("jobs").insert({
       owner_id: ctx.user.id,

@@ -1,4 +1,4 @@
-import { backoffDelayMs, type Job, type JobType } from "@ma/core";
+import { backoffDelayMs, type Job, type JobProgress, type JobType } from "@ma/core";
 import type { Db } from "./db";
 import { log } from "./log";
 
@@ -26,6 +26,22 @@ export async function claimJob(db: Db, workerId: string): Promise<Job | null> {
 async function finish(db: Db, job: Job, patch: Record<string, unknown>) {
   const { error } = await db.from("jobs").update({ locked_at: null, locked_by: null, ...patch }).eq("id", job.id);
   if (error) log.error("failed to update job", { job: job.id, error: error.message });
+}
+
+/** Tells the dashboard which step a long job is on. */
+export type ReportProgress<Step extends string = string> = (step: Step, count?: { done: number; of: number }) => Promise<void>;
+
+/** Never fails the job: without the report the progress bar is only less exact. */
+export function progressReporter(db: Db, job: Job): ReportProgress {
+  return async (step, count) => {
+    const progress: JobProgress = { step, at: new Date().toISOString(), ...count };
+    try {
+      const { error } = await db.from("jobs").update({ progress }).eq("id", job.id);
+      if (error) log.warn("failed to report progress", { job: job.id, error: error.message });
+    } catch (e) {
+      log.warn("failed to report progress", { job: job.id, error: (e as Error).message });
+    }
+  };
 }
 
 export async function runOne(db: Db, job: Job, opts: LoopOptions): Promise<void> {
