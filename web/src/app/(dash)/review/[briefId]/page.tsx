@@ -1,4 +1,4 @@
-import { type Account, type Brief, formatInAccountTz, isInTikTokInbox, slidesAskingToSwipe, toLocalInputValue, type Variant } from "@ma/core";
+import { type Account, type Brief, formatInAccountTz, isInTikTokInbox, slidesAskingToSwipe, toLocalInputValue, type Variant, videosDeletedOn } from "@ma/core";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -11,7 +11,7 @@ import { ApproveAllButton, PickCandidateButton, RejectSetButton, VariantCard } f
 function VideoGone() {
   return (
     <p className="flex max-w-64 items-center rounded bg-zinc-100 p-4 text-sm text-zinc-600">
-      The video was published and then deleted from storage to save space. You can still watch it in the posts below.
+      The video was published, and deleted from storage two weeks later to save space. You can still watch it in the posts below.
     </p>
   );
 }
@@ -58,6 +58,7 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
 
   // Short-lived signed URLs for previews (RLS: only the owner's folder).
   const videosGone = brief.videos_deleted_at !== null;
+  const deletedOn = videosGone ? null : videosDeletedOn(variants ?? []);
   const reels = videosGone ? [] : Object.entries(brief.reel_media ?? {});
   const paths = [
     ...new Set([
@@ -157,6 +158,12 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
             </div>
           </div>
         ))}
+        {deletedOn && (
+          <p className="text-xs text-zinc-500">
+            Every video post is out. The video is deleted from storage after {deletedOn.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })}. To
+            still post it to an account you rejected, approve it before then.
+          </p>
+        )}
         {brief.notes && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-600">Notes: {brief.notes}</p>}
         {brief.master && (
           <details className="mt-2 text-sm">
