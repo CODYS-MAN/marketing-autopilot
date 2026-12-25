@@ -74,7 +74,7 @@ Marketing Autopilot posts carousels to TikTok as **photo posts** (up to 35 image
 3. **Scopes:** `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.publish`, `video.upload` (drafts), `video.list`.
 4. **Verify the media URL prefix (needed for photo posts).** TikTok only pulls photos from a verified domain or URL prefix.
    - In the app → Content Posting API → URL properties → add the URL prefix `https://<dashboard>/m/`.
-   - TikTok gives you a verification file name and its content. Set them as `TIKTOK_VERIFY_FILE` and `TIKTOK_VERIFY_CONTENT` on Netlify, redeploy, then click Verify. The dashboard serves the file at `/m/<name>`.
+   - TikTok gives you a verification file name and its content. Set them as `TIKTOK_VERIFY_FILE` and `TIKTOK_VERIFY_CONTENT` on Netlify, redeploy, then click Verify. The dashboard serves the file at `/m/<name>`. Sandbox and Production each have their own list of URL properties and their own file: put a second file in `web/public/m/`.
 5. **Secrets.** Generate one shared secret with `openssl rand -hex 32`.
    - **Netlify (dashboard):** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `MEDIA_PROXY_SECRET`, `TIKTOK_VERIFY_FILE`, `TIKTOK_VERIFY_CONTENT`, `TIKTOK_AUDITED=0`.
    - **Fly (worker):**
