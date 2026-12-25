@@ -40,7 +40,11 @@ A carousel's slides can also go out as a Reel: a vertical 1080×1920 video that 
 2. Each Instagram account gets a second variant (`kind = 'reel'`) with its own caption, slot and stats, waiting for review like any other post. Candidates of one run share a slot per format while the choice is open; a Reel made with the button gets its own.
 3. **Stats → Carousel or Reel?** compares the two formats, above all for slides that went out both ways on the same account.
 
-On a Reel a swipe leaves the video, so playbooks that make Reels don't ask people to swipe, and older slides that do show a warning. The videos have a silent audio track: Instagram's API can't add music from its library.
+On a Reel a swipe leaves the video, so playbooks that make Reels don't ask people to swipe, and older slides that do show a warning. 
+
+**Music:** upload tracks you have a license for in **Brand kit → Music**, each with a mood. The worker mixes one into every Reel, the one used longest ago first, so tracks take turns. A playbook can keep to one mood or go without music (`playbooks.reel_mood`). On the review page you can listen and change the track; that swaps only the sound (`change_reel_music`, a quick job). Posts that are already approved keep what was approved. Without tracks, Reels are silent.
+
+**Music composed by Claude:** a playbook set to **Composed by Claude**, or the **Compose with Claude** button on a Reel, gets music written for its slides. Claude returns a score (notes as data, never code; `packages/core/src/score.ts`, `worker/src/composer.ts`) with one section per slide, and `worker/src/render/synth.ts` plays it with synthesised instruments: no samples, no other service. New Reels hold each slide slightly longer or shorter so that page turns land on the beat. All languages share the piece. It costs one Claude call (about $0.10 with Opus) per piece. If composing fails, a track from the brand kit is used instead.
 
 ## TikTok
 

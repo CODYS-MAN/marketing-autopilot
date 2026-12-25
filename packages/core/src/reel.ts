@@ -47,6 +47,15 @@ export function reelTimeline(seconds: number[], turn = REEL_TURN_SECONDS): ReelT
   return { turns, total: Math.round(at * 1000) / 1000 };
 }
 
+/** How long each slide of a finished Reel stays. Older Reels didn't note it, so it's worked out from the slides. */
+export function staysOf(reel: { seconds: number; stays?: number[] }, slides: Slide[] | null, count: number): number[] {
+  if (reel.stays?.length) return reel.stays;
+  const n = slides?.length || count || 1;
+  const guess = Array.from({ length: n }, (_, i) => slideSeconds(slides?.[i]));
+  const factor = (reel.seconds - REEL_TURN_SECONDS * (n - 1)) / guess.reduce((a, b) => a + b, 0);
+  return factor > 0 ? guess.map((s) => s * factor) : guess;
+}
+
 // ---------------------------------------------------------------------------
 // Carousel vs Reel
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 "use server";
 import { randomUUID } from "node:crypto";
-import { coveredPainPoints, hasVisualKit, isValidTimeZone, noPainPointsReason, type Playbook, playbookDueDate, type TopicChoice } from "@ma/core";
+import { coveredPainPoints, hasVisualKit, isValidTimeZone, noPainPointsReason, type Playbook, playbookDueDate, REEL_MOODS, type TopicChoice } from "@ma/core";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -54,6 +54,7 @@ const Settings = z.object({
   accounts: z.array(z.string().uuid()),
   candidates_per_run: z.coerce.number().int().min(1).max(4),
   make_reels: z.boolean(),
+  reel_mood: z.enum(REEL_MOODS),
   run_days: z.array(z.coerce.number().int().min(0).max(6)).min(1, "Pick at least one day"),
   run_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM"),
   timezone: z.string().refine(isValidTimeZone, "Unknown timezone"),
@@ -82,6 +83,7 @@ export async function savePlaybook(_prev: ActionResult, form: FormData): Promise
       accounts: form.getAll("accounts"),
       candidates_per_run: form.get("candidates_per_run"),
       make_reels: form.get("make_reels") === "on",
+      reel_mood: form.get("reel_mood") ?? "any",
       run_days: form.getAll("run_days"),
       run_time: form.get("run_time"),
       timezone: form.get("timezone"),
@@ -102,6 +104,7 @@ export async function savePlaybook(_prev: ActionResult, form: FormData): Promise
         target_account_ids: s.accounts,
         candidates_per_run: s.candidates_per_run,
         make_reels: s.make_reels,
+        reel_mood: s.reel_mood,
         run_days: s.run_days,
         run_time: s.run_time,
         timezone: s.timezone,

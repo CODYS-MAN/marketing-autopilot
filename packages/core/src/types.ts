@@ -1,3 +1,4 @@
+import type { Score } from "./score";
 import type { Slide } from "./playbook";
 import type { JobProgress } from "./progress";
 import type { PostingSlot } from "./slotting";
@@ -144,6 +145,11 @@ export interface Brief {
   reel_error: string | null;
   /** The finished Reel per locale. */
   reel_media: Record<string, ReelFiles>;
+  /** Other music was picked for the finished Reel and the worker is on it. */
+  reel_music_changing: boolean;
+  reel_music_error: string | null;
+  /** The last music Claude composed for the Reel. */
+  reel_score: Score | null;
   /** The videos were deleted from storage because every post using them is out. */
   videos_deleted_at: string | null;
   created_at: string;
@@ -154,6 +160,10 @@ export interface ReelFiles {
   video: string;
   cover: string;
   seconds: number;
+  /** The music mixed in (no id: Claude composed it); none on silent Reels and on those from before there was music. */
+  track?: { id: string | null; title: string } | null;
+  /** How long each slide stays. Missing on Reels from before there was music. */
+  stays?: number[];
 }
 
 export type VariantKind = "image" | "carousel" | "reel";
@@ -203,7 +213,8 @@ export type JobType =
   | "blog_find_topics"
   | "blog_write_article"
   | "run_blog"
-  | "make_reel";
+  | "make_reel"
+  | "change_reel_music";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -238,6 +249,9 @@ export interface JobPayloads {
    * `requested`: a person asked for this one, so a rejected carousel is fine too.
    */
   make_reel: { brief_id: string; requested?: boolean };
+  /** Puts another track under a finished Reel, or none. */
+  /** `compose`: Claude writes new music, instead of a track from the brand kit. */
+  change_reel_music: { brief_id: string; track_id: string | null; compose?: boolean };
 }
 
 export interface Job<T extends JobType = JobType> {

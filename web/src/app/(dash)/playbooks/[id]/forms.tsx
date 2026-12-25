@@ -1,5 +1,5 @@
 "use client";
-import type { LookSource, Playbook } from "@ma/core";
+import { type LookSource, MOOD_LABELS, type Playbook, REEL_MOODS } from "@ma/core";
 import Link from "next/link";
 import { createContext, type ReactNode, useActionState, useContext, useState } from "react";
 import { FilePicker } from "@/components/file-picker";
@@ -176,6 +176,19 @@ export function SettingsForm({ playbook: p, accounts, audiences }: { playbook: P
             <input type="checkbox" name="make_reels" defaultChecked={p.make_reels} className="mt-1" />
             <span>
               Also a Reel from every carousel: a vertical video that pages through the same slides. Instagram accounts only.
+            </span>
+          </label>
+          <label className="flex flex-wrap items-center gap-2 pl-6">
+            Music on Reels
+            <select className="input !w-auto" name="reel_mood" defaultValue={p.reel_mood}>
+              {REEL_MOODS.map((m) => (
+                <option key={m} value={m}>
+                  {m === "any" ? "Any track" : m === "none" ? "No music" : m === "composed" ? "Composed by Claude" : MOOD_LABELS[m]}
+                </option>
+              ))}
+            </select>
+            <span className="text-zinc-500">
+              Tracks come from your <Link href="/brand?tab=music" className="underline">brand kit</Link>. Claude can also compose music to fit each Reel&rsquo;s slides.
             </span>
           </label>
         </div>

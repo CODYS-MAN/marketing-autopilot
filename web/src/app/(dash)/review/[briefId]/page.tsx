@@ -1,4 +1,4 @@
-import { type Account, type Brief, formatInAccountTz, isInTikTokInbox, slidesAskingToSwipe, toLocalInputValue, type Variant, videosDeletedOn } from "@ma/core";
+import { type Account, BRAND_KIT_BUCKET, type Brief, canChangeMusic, formatInAccountTz, isInTikTokInbox, type MusicTrack, slidesAskingToSwipe, toLocalInputValue, type Variant, videosDeletedOn } from "@ma/core";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -77,12 +77,22 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
   const igCarousels = brief.media_kind === "carousel" ? list.filter((v) => v.kind === "carousel" && v.platform === "instagram") : [];
   // Uploaded carousels share one video between languages.
   const videos = [...new Map(reels.map(([, r]) => [r.video, r])).values()].map((r) => ({
+    path: r.video,
     label: reels.filter(([, x]) => x.video === r.video).map(([locale]) => locale).join(", "),
     url: urlOf(r.video),
     poster: urlOf(r.cover),
     seconds: r.seconds,
+    track: r.track ?? null,
   }));
-  const busy = makingReel || brief.status === "generating" || list.some((v) => v.status === "draft" || (v.status === "publishing" && !isInTikTokInbox(v)));
+  // Music can be changed while a post with the Reel still waits for a decision.
+  const musicOpen = brief.reel_status === "ready" && videos.length > 0 && list.some(canChangeMusic);
+  const { data: tracks } = musicOpen
+    ? await supabase.from("music_tracks").select("*").eq("brand_id", brief.brand_id).order("title").returns<MusicTrack[]>()
+    : { data: null };
+  const { data: trackUrls } = tracks?.length
+    ? await supabase.storage.from(BRAND_KIT_BUCKET).createSignedUrls(tracks.map((t) => t.storage_path), 3600)
+    : { data: null };
+  const busy = makingReel || brief.reel_music_changing || brief.status === "generating" || list.some((v) => v.status === "draft" || (v.status === "publishing" && !isInTikTokInbox(v)));
   const pending = list.filter((v) => v.status === "pending_review").length;
 
   return (
@@ -183,6 +193,18 @@ export default async function BriefReview({ params }: PageProps<"/review/[briefI
           rejected={igCarousels.every((v) => v.status === "rejected")}
           swipeSlides={slidesAskingToSwipe(brief.slides ?? [])}
           videos={videos}
+          music={{
+            changing: brief.reel_music_changing,
+            error: brief.reel_music_error,
+            someApproved: list.some((v) => v.kind === "reel" && !canChangeMusic(v)),
+            tracks: tracks?.map((t) => ({
+              id: t.id,
+              title: t.title,
+              mood: t.mood,
+              start: Number(t.start_at),
+              url: trackUrls?.find((u) => u.path === t.storage_path)?.signedUrl ?? "",
+            })) ?? null,
+          }}
         />
       )}
 

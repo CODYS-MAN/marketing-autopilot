@@ -3,6 +3,7 @@ import {
   type Account,
   type Brand,
   type Brief,
+  canChangeMusic,
   canTransition,
   EDITABLE_STATUSES,
   isInTikTokInbox,
@@ -98,6 +99,10 @@ async function applyEdits(ctx: Ctx, form: FormData): Promise<{ v: Variant; a: Ac
 async function approveOne(ctx: Ctx, v: Variant, a: Account): Promise<string | null> {
   if (v.status !== "pending_review" && v.status !== "failed") return `Can't approve a ${v.status} variant`;
   if (a.status !== "connected") return `@${a.handle} needs to be reconnected first`;
+  if (v.kind === "reel") {
+    const { data: b } = await ctx.supabase.from("briefs").select("reel_music_changing").eq("id", v.brief_id).maybeSingle();
+    if (b?.reel_music_changing) return "The Reel's music is still being changed. Try again in a moment";
+  }
   const { blocking } = await checkCaption(ctx.supabase, v, ctx.brand as Brand);
   if (blocking.length) return blocking.map((i) => i.message).join(" ");
   const options = parseTikTokOptions(v.platform_options);
@@ -358,6 +363,49 @@ export async function makeReel(_prev: ActionResult, form: FormData): Promise<Act
     await ctx.supabase.from("audit_log").insert({ action: "reel_requested", entity: "brief", entity_id: briefId });
     refresh();
     return { ok: "Making the Reel…" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/** Ask the worker to put another track, new music from Claude, or none under a finished Reel. */
+export async function changeReelMusic(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  try {
+    const ctx = await requireBrand();
+    const briefId = z.string().uuid().parse(form.get("brief_id"));
+    const compose = form.get("compose") === "1";
+    const trackId = compose ? null : z.union([z.literal(""), z.string().uuid()]).parse(form.get("track_id")) || null;
+    if (trackId) {
+      const { data: track } = await ctx.supabase.from("music_tracks").select("id").eq("id", trackId).eq("brand_id", ctx.brand.id).maybeSingle();
+      if (!track) return { error: "That track is no longer in the brand kit" };
+    }
+    const { data: posts } = await ctx.supabase
+      .from("variants")
+      .select("kind, status, remote_container_id")
+      .eq("brief_id", briefId)
+      .returns<Pick<Variant, "kind" | "status" | "remote_container_id">[]>();
+    if (!posts?.some(canChangeMusic)) return { error: "Every post with this Reel is already approved" };
+    const { data: claimed, error } = await ctx.supabase
+      .from("briefs")
+      .update({ reel_music_changing: true, reel_music_error: null })
+      .eq("id", briefId)
+      .eq("brand_id", ctx.brand.id)
+      .eq("reel_status", "ready")
+      .eq("reel_music_changing", false)
+      .is("videos_deleted_at", null)
+      .select("id")
+      .maybeSingle();
+    if (error) return { error: error.message };
+    if (!claimed) return { error: "The Reel is being worked on, or its video was deleted. Reload the page" };
+    const { error: jobErr } = await ctx.supabase
+      .from("jobs")
+      .insert({ owner_id: ctx.user.id, type: "change_reel_music", payload: { brief_id: briefId, track_id: trackId, compose }, max_attempts: 3, dedupe_key: `reel-music:${briefId}` });
+    if (jobErr) {
+      await ctx.supabase.from("briefs").update({ reel_music_changing: false }).eq("id", briefId);
+      return { error: jobErr.message };
+    }
+    refresh();
+    return {};
   } catch (e) {
     return { error: (e as Error).message };
   }

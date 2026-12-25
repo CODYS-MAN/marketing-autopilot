@@ -1,14 +1,16 @@
-import { BRAND_KIT_BUCKET, type Brand, type BrandAsset, type GlossaryTermRow, normalizeVisual } from "@ma/core";
+import { BRAND_KIT_BUCKET, type Brand, type BrandAsset, type GlossaryTermRow, type MusicTrack, normalizeVisual } from "@ma/core";
 import Link from "next/link";
 import { SubmitButton } from "@/components/submit-button";
 import { requireUser } from "@/lib/auth";
 import { deleteGlossaryTerm } from "./actions";
 import { BrandForm, GlossaryForm } from "./forms";
+import { MusicKit } from "./music";
 import { type KitAsset, VisualKit } from "./visual-kit";
 
 const TABS = [
   { key: "voice", label: "Voice & facts" },
   { key: "visual", label: "Visual" },
+  { key: "music", label: "Music" },
   { key: "glossary", label: "Glossary" },
 ] as const;
 
@@ -41,6 +43,7 @@ export default async function BrandPage({ searchParams }: PageProps<"/brand">) {
       </nav>
       {tab === "voice" && <VoiceTab brand={brand} />}
       {tab === "visual" && brand && <VisualTab supabase={supabase} brand={brand} />}
+      {tab === "music" && brand && <MusicTab supabase={supabase} brand={brand} />}
       {tab === "glossary" && brand && <GlossaryTab supabase={supabase} brand={brand} />}
     </div>
   );
@@ -56,6 +59,14 @@ async function VisualTab({ supabase, brand }: { supabase: Supabase; brand: Brand
   const urls = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
   const assets: KitAsset[] = rows.map((a) => ({ ...a, url: a.storage_path ? (urls.get(a.storage_path) ?? null) : null }));
   return <VisualKit brandId={brand.id} initialVisual={normalizeVisual(brand.visual)} assets={assets} />;
+}
+
+async function MusicTab({ supabase, brand }: { supabase: Supabase; brand: Brand }) {
+  const { data } = await supabase.from("music_tracks").select("*").eq("brand_id", brand.id).order("created_at").returns<MusicTrack[]>();
+  const tracks = data ?? [];
+  const { data: signed } = tracks.length ? await supabase.storage.from(BRAND_KIT_BUCKET).createSignedUrls(tracks.map((t) => t.storage_path), 3600) : { data: [] };
+  const urls = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
+  return <MusicKit brandId={brand.id} tracks={tracks.map((t) => ({ ...t, url: urls.get(t.storage_path) ?? null }))} />;
 }
 
 function VoiceTab({ brand }: { brand: Brand | null }) {

@@ -259,6 +259,21 @@ select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 select pg_temp.check((select frames = '[]'::jsonb and cover_path is null from briefs where id = (select v from ids where k = 'brief')), 'briefs start without frames or cover');
 select pg_temp.expect_error($$update briefs set frames = '{}'::jsonb where id = (select v from ids where k = 'brief')$$, 'frames must be a list');
 
+-- Music for Reels: shared within the brand, invisible outside it, files only from the brand's own folder.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into music_tracks (brand_id, title, mood, storage_path, seconds, license)
+  select v, 'Rain', 'calm', v || '/rain.mp3', 60, 'Test license' from ids where k = 'brand';
+select pg_temp.check((select count(*) from music_tracks) = 1, 'a member can add music');
+select pg_temp.expect_error($$insert into music_tracks (brand_id, title, mood, storage_path, seconds, license)
+  select v, 'Rain', 'calm', '00000000-0000-0000-0000-000000000000/rain.mp3', 60, 'x' from ids where k = 'brand'$$, 'music from another brand''s folder is refused');
+insert into jobs (type, payload) values ('change_reel_music', '{}');
+update briefs set reel_score = '{"title": "Test"}' where id = (select v from ids where k = 'brief');
+select pg_temp.expect_error($$update briefs set reel_score = '[]' where id = (select v from ids where k = 'brief')$$, 'a score must be an object');
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from music_tracks) = 0, 'non-members see no music');
+select pg_temp.expect_error($$insert into music_tracks (brand_id, title, mood, storage_path, seconds, license)
+  select v, 'Rain', 'calm', v || '/rain.mp3', 60, 'x' from ids where k = 'brand'$$, 'non-members cannot add music');
+
 -- Platform plumbing.
 reset role;
 select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs', 'sync-post-stats')) = 3, 'pg_cron jobs scheduled');

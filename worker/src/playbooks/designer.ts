@@ -69,7 +69,7 @@ function issuesText(issues: SlideIssue[]): string {
 }
 
 /** Call, validate, and feed problems back until the output is clean (or attempts run out). */
-async function validatedCall<T extends z.ZodType>(
+export async function validatedCall<T extends z.ZodType>(
   call: StructuredStream,
   req: { model: string; system: string; first: Anthropic.MessageParam; schema: T; effort?: "medium" | "high" },
   check: (out: z.infer<T>) => SlideIssue[],

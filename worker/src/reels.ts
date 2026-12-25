@@ -14,11 +14,9 @@ import { audit, type Db } from "./db";
 import { copyContext, type GenerationConfig, must, nextSlot, PermanentJobError, warningsOf } from "./generation";
 import { withLock } from "./locks";
 import { log } from "./log";
-import type { ReelMaker } from "./render/reel";
+import { type MusicDeps, type ReelSound, soundFor } from "./music";
 
-export interface ReelDeps {
-  db: Db;
-  maker: ReelMaker;
+export interface ReelDeps extends MusicDeps {
   /** Lazy so a missing API key only fails the jobs that need Claude. */
   writer: () => Copywriter;
   cfg: GenerationConfig;
@@ -80,6 +78,8 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
   const files: Record<string, ReelFiles> = { ...brief.reel_media };
   const made = new Map<string, ReelFiles>();
   let freed = false;
+  // One piece of music for all languages, by number of slides. Chosen when the first video is made.
+  const sounds = new Map<number, ReelSound>();
   for (const post of posts) {
     if (files[post.locale]) continue;
     if (post.media.some((m) => m.kind !== "image")) throw new PermanentJobError("A Reel can only be made from picture slides, and this carousel has a video in it");
@@ -90,8 +90,10 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
       const slides = await downloadSlides(db, post.media);
       if (!freed) await deps.freeMemory?.();
       freed = true;
+      const sound = sounds.get(slides.length) ?? (await soundFor(deps, brief, slides.map((_, i) => slideSeconds(brief.slides?.[i]))));
+      sounds.set(slides.length, sound);
       const started = Date.now();
-      const video = await deps.maker.make(slides, post.media.map((_, i) => slideSeconds(brief.slides?.[i])));
+      const video = await deps.maker.make(slides, sound.stays, sound.audio);
       // A new name every time: Instagram and browsers may have cached an earlier version.
       const base = `${brief.owner_id}/${brief.id}/reel/${post.locale}-${started}`;
       for (const [path, body, contentType] of [
@@ -101,7 +103,7 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
         const { error } = await db.storage.from("media").upload(path, body, { contentType, upsert: true });
         if (error) throw new Error(`upload ${path}: ${error.message}`);
       }
-      reel = { video: `${base}.mp4`, cover: `${base}.jpg`, seconds: video.seconds };
+      reel = { video: `${base}.mp4`, cover: `${base}.jpg`, seconds: video.seconds, track: sound.track, stays: sound.stays };
       made.set(key, reel);
       log.info("reel made", { brief: brief.id, locale: post.locale, seconds: video.seconds, mb: +(video.mp4.length / 1e6).toFixed(1), took_ms: Date.now() - started });
     }
@@ -118,6 +120,7 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
   const existing = await must<{ account_id: string }[]>(db.from("variants").select("account_id").eq("brief_id", brief.id).eq("kind", "reel"), "load Reels");
   const done = new Set(existing.map((v) => v.account_id));
   const swipe = slidesAskingToSwipe(brief.slides ?? []);
+  const noSound = [...sounds.values()].find((s) => s.note)?.note;
   for (const post of posts) {
     const reel = files[post.locale];
     if (done.has(post.account_id) || !reel) continue;
@@ -134,6 +137,7 @@ export async function handleMakeReel(deps: ReelDeps, payload: { brief_id: string
       const slot = await nextSlot(db, brief, account, "reel", deps.cfg, now(), { share: !requested });
       const warnings = warningsOf(caption);
       if (swipe.length) warnings.unshift(`Slide ${swipe.join(", ")} asks people to swipe. On a Reel, a swipe skips to someone else's video.`);
+      if (noSound) warnings.push(noSound);
       if (!slot) warnings.push("No free posting slot in the next 90 days — pick a time manually.");
       const { error } = await db.from("variants").insert({
         owner_id: brief.owner_id,

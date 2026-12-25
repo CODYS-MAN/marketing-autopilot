@@ -11,5 +11,7 @@ export * from "./tiktok";
 export * from "./blog";
 export * from "./blog-page";
 export * from "./reel";
+export * from "./music";
+export * from "./score";
 export * from "./progress";
 export * from "./retention";

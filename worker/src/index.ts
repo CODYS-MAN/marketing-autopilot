@@ -11,6 +11,7 @@ import { handleGenerateCaptions, handleRegenerateVariant, markGenerationFailed, 
 import { HttpIgGraph } from "./ig/graph";
 import { progressReporter, runLanes } from "./jobs";
 import { log } from "./log";
+import { handleChangeReelMusic, markMusicChangeFailed } from "./music";
 import { handleBuildTemplate, handleGeneratePlaybookPosts, handleRunPlaybooks, markPlaybookJobFailed, type PlaybookDeps } from "./playbooks/handlers";
 import { handlePublishVariant } from "./publishing";
 import { handleMakeReel, markReelFailed, type ReelDeps } from "./reels";
@@ -74,6 +75,8 @@ const reelDeps: ReelDeps = {
   db,
   maker: new FfmpegReelMaker(env.FFMPEG_PATH),
   writer: getWriter,
+  claude: playbookDeps.claude,
+  composerModel: env.CLAUDE_MASTER_MODEL,
   cfg: { slotLeadMinutes: env.SLOT_LEAD_MINUTES, slotMinGapMinutes: env.SLOT_MIN_GAP_MINUTES },
   freeMemory: () => renderer.close(),
 };
@@ -97,6 +100,7 @@ await runLanes(db, {
     await markGenerationFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markPlaybookJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markReelFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markMusicChangeFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
@@ -129,6 +133,7 @@ await runLanes(db, {
     generate_playbook_posts: (job) =>
       handleGeneratePlaybookPosts(playbookDeps, job.payload as JobPayloads["generate_playbook_posts"], progressReporter(db, job)),
     make_reel: (job) => handleMakeReel(reelDeps, job.payload as JobPayloads["make_reel"]),
+    change_reel_music: (job) => handleChangeReelMusic(reelDeps, job.payload as JobPayloads["change_reel_music"]),
     run_playbooks: async () => {
       const r = await handleRunPlaybooks(db);
       if (r.started || r.skipped) log.info("playbook runs", r);

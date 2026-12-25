@@ -1,6 +1,7 @@
 import { formatInTimeZone } from "date-fns-tz";
 import { z } from "zod";
 import { containsPhrase, type GlossaryTerm } from "./caption";
+import type { ReelMood } from "./music";
 import { isValidTimeZone } from "./slotting";
 
 /**
@@ -125,6 +126,8 @@ export interface Playbook {
   candidates_per_run: number;
   /** Also make a Reel from every carousel, for Instagram accounts. */
   make_reels: boolean;
+  /** The music those Reels get. */
+  reel_mood: ReelMood;
   run_days: number[];
   run_time: string;
   timezone: string;

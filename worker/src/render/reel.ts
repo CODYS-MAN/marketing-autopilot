@@ -11,9 +11,20 @@ export interface ReelVideo {
   seconds: number;
 }
 
+export interface ReelMusic {
+  /** An MP3, M4A or WAV file. */
+  audio: Buffer;
+  /** Seconds into the track where the Reel starts. */
+  start: number;
+  /** Written for this Reel: already at the right loudness, and it starts on the first beat. */
+  composed?: boolean;
+}
+
 export interface ReelMaker {
-  /** `slides` are images in order; `seconds` says how long each one stays on screen. */
-  make(slides: Buffer[], seconds: number[]): Promise<ReelVideo>;
+  /** `slides` are images in order; `seconds` says how long each one stays on screen. No music means a silent track. */
+  make(slides: Buffer[], seconds: number[], music?: ReelMusic | null): Promise<ReelVideo>;
+  /** The same video with other music, or none. `seconds` is its length. */
+  changeMusic(mp4: Buffer, seconds: number, music: ReelMusic | null): Promise<Buffer>;
 }
 
 /**
@@ -80,13 +91,34 @@ export function filterGraph(edges: (Rgb | null)[], seconds: number[]): string {
   ].join(";");
 }
 
-/** What Instagram asks of a Reel: H.264 and AAC in an MP4, index at the front, no edit list, regular keyframes. */
-function encodeArgs(total: number): string[] {
+/**
+ * From a track to a Reel's sound: every track equally loud (what social apps play at), soft edges,
+ * and an exact length. `apad` covers a gap at the end if a file is shorter than it claims.
+ */
+export function musicFilter(total: number, composed = false): string {
+  const out = Math.min(1.5, total / 4);
+  return (
+    `${composed ? "" : "loudnorm=I=-16:TP=-1.5:LRA=11,"}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${total},` +
+    `${composed ? "" : "afade=t=in:d=0.2,"}afade=t=out:st=${Math.round((total - out) * 1000) / 1000}:d=${out}`
+  );
+}
+
+/** The sound input: the track from its start point, repeated if it's short, or silence. */
+function audioInput(file: string | null, start: number, total: number): string[] {
+  return file ? ["-stream_loop", "-1", "-ss", String(start), "-i", file] : ["-f", "lavfi", "-t", String(total), "-i", "anullsrc=r=48000:cl=stereo"];
+}
+
+/** AAC in an MP4 with the index at the front and no edit list. */
+const audioArgs = (music: boolean) => ["-c:a", "aac", "-b:a", music ? "128k" : "64k", "-use_editlist", "0", "-movflags", "+faststart"];
+
+/** What Instagram asks of a Reel: H.264 with regular keyframes, and the sound as above. */
+function encodeArgs(total: number, music: boolean): string[] {
   return [
     ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high", "-threads", "1"],
     ...["-bf", "0", "-g", String(REEL_FPS * 2), "-r", String(REEL_FPS)],
     ...["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"],
-    ...["-c:a", "aac", "-b:a", "64k", "-t", String(total), "-use_editlist", "0", "-movflags", "+faststart"],
+    ...["-t", String(total)],
+    ...audioArgs(music),
   ];
 }
 
@@ -112,7 +144,7 @@ export class FfmpegReelMaker implements ReelMaker {
     });
   }
 
-  async make(slides: Buffer[], seconds: number[]): Promise<ReelVideo> {
+  async make(slides: Buffer[], seconds: number[], music: ReelMusic | null = null): Promise<ReelVideo> {
     if (slides.length === 0 || slides.length !== seconds.length) throw new Error("A Reel needs slides and one duration per slide");
     const { total } = reelTimeline(seconds);
     const dir = await mkdtemp(join(tmpdir(), "reel-"));
@@ -128,15 +160,41 @@ export class FfmpegReelMaker implements ReelMaker {
       }
       const out = join(dir, "reel.mp4");
       const cover = join(dir, "cover.jpg");
+      const track = music ? join(dir, "music") : null;
+      if (music && track) await writeFile(track, music.audio);
+      const sound = `${files.length}:a:0`;
       await this.run([
         ...files.flatMap((f) => ["-i", f]),
-        ...["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"],
-        ...["-filter_complex", filterGraph(edges, seconds), "-map", "[out]", "-map", `${files.length}:a`],
-        ...encodeArgs(total),
+        ...audioInput(track, music?.start ?? 0, total),
+        ...["-filter_complex", filterGraph(edges, seconds) + (track ? `;[${sound}]${musicFilter(total, music?.composed)}[music]` : "")],
+        ...["-map", "[out]", "-map", track ? "[music]" : sound],
+        ...encodeArgs(total, !!track),
         out,
       ]);
       await this.run(["-i", out, "-frames:v", "1", "-q:v", "3", cover]);
       return { mp4: await readFile(out), cover: await readFile(cover), seconds: total };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  async changeMusic(mp4: Buffer, seconds: number, music: ReelMusic | null): Promise<Buffer> {
+    const dir = await mkdtemp(join(tmpdir(), "reel-"));
+    try {
+      const [video, track, out] = [join(dir, "video.mp4"), join(dir, "music"), join(dir, "reel.mp4")];
+      await writeFile(video, mp4);
+      if (music) await writeFile(track, music.audio);
+      await this.run([
+        ...["-i", video, ...audioInput(music ? track : null, music?.start ?? 0, seconds)],
+        ...["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"],
+        // Without an edit list, the sound's lead-in delays the picture by 21 ms. Counting the frames
+        // anew keeps that from adding up with every change of music.
+        ...["-bsf:v", `setts=ts=N/(${REEL_FPS}*TB)`],
+        ...(music ? ["-af", musicFilter(seconds, music.composed)] : []),
+        ...audioArgs(!!music),
+        out,
+      ]);
+      return await readFile(out);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
