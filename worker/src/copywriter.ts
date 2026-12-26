@@ -8,6 +8,7 @@ import {
   type GlossaryTerm,
   IG_LIMITS,
   normalizeHashtags,
+  screenshotLink,
   validateCaption,
 } from "@ma/core";
 
@@ -122,7 +123,7 @@ ${b.voice || "(not provided)"}
 <rules>
 - Only state things supported by the product facts. Ad and post claims must match what the App Store listing says.
 - Never use these claims or phrases, in any language: ${b.banned_claims.length ? b.banned_claims.map((c) => `"${c}"`).join(", ") : "(none listed)"}.
-${tiktok ? tiktokRules(b) : INSTAGRAM_RULES}
+${tiktok ? tiktokRules(b) : instagramRules(b)}
 - Put hashtags only in the "hashtags" array (no leading #, letters/digits/underscore only), never in the caption body.
 </rules>
 
@@ -131,16 +132,37 @@ ${glossaryBlock(ctx.glossary)}
 </glossary>`;
 }
 
-const INSTAGRAM_RULES = `- Instagram limits: caption plus hashtags at most ${IG_LIMITS.captionMaxChars} characters; at most ${IG_LIMITS.hashtagsMax} hashtags in total. Aim for 3–12 well-chosen hashtags.
-- Links in Instagram captions are not clickable; point to "link in bio" instead of pasting the URL.
+/** Nothing in a caption can be tapped, but people can open a link from a screenshot of it. */
+const screenshotRule = (link: string, line: string) =>
+  `Viewers can screenshot the caption and open the link from the screenshot. So right after the first line, ${line}, then put this link alone on the next line, exactly as written: ${link}
+- Paste no other URL. Everything else goes below the link.`;
+
+/** Instagram's bio link can be tapped, so its captions offer both ways. */
+const INSTAGRAM_LINK_LINE = "Get the app from the link in the BIO, or take a screenshot and tap this link:";
+
+const instagramRules = (b: CopyContext["brand"]) => `- Instagram limits: caption plus hashtags at most ${IG_LIMITS.captionMaxChars} characters; at most ${IG_LIMITS.hashtagsMax} hashtags in total. Aim for 3–12 well-chosen hashtags.
+- Links in Instagram captions are not clickable. ${
+    b.app_store_url
+      ? `${screenshotRule(
+          screenshotLink(b.app_store_url)!,
+          `write this line: "${INSTAGRAM_LINK_LINE}" (word for word in English; in other languages, the same thing as a native speaker would say it, with BIO in capitals)`,
+        )}
+- That line is the call to action. Don't add another one or mention the bio again.`
+      : `Point to "link in bio" instead of pasting a URL.`
+  }
 - Start with a hook that works in the first 125 characters, since Instagram truncates there.`;
 
-/** A small TikTok account has no link people can tap, not even in its bio, so send them to a search. */
-const tiktokRules = (b: CopyContext["brand"]) => `- TikTok style: short and spoken, like the creator talking to camera. 1–3 short lines; no long paragraphs.
+/** A small TikTok account has no link people can tap, not even in its bio: they open it from a screenshot. */
+const tiktokRules = (b: CopyContext["brand"]) => `- TikTok style: short and spoken, like the creator talking to camera. 1–3 short lines besides the link; no long paragraphs.
 - The first line is the hook and, on photo posts, the post's title: at most 90 characters, no hashtags.
 - Caption plus hashtags at most 2200 characters. Use 3–6 hashtags that people on TikTok actually search (topic + niche + one broad one).
-- Nothing on TikTok can be tapped, neither a URL in the caption nor one in the bio. Never write "link in bio" or paste a URL, even if the call to action or the caption you start from does. ${
-    b.app_store_url ? `Keep the offer, but say how to find it: search "${b.name}" on the App Store (in the caption's language).` : `Keep the offer and name ${b.name}, without saying where to tap.`
+- Nothing on TikTok can be tapped, neither a URL in the caption nor one in the bio. Never write "link in bio", even if the call to action or the caption you start from does. ${
+    b.app_store_url
+      ? screenshotRule(
+          screenshotLink(b.app_store_url)!,
+          "keep the offer in one short line that also tells them to take a screenshot and tap the link in it (in the caption's language)",
+        )
+      : `Paste no URL. Keep the offer and name ${b.name}, without saying where to tap.`
   }`;
 
 function describeMedia(ctx: CopyContext, imageCount: number): string {
@@ -235,7 +257,7 @@ export function buildReelMessage(req: ReelRequest): Anthropic.MessageParam {
     role: "user",
     content: `Write the Instagram caption for a Reel${english ? "" : ` in ${req.locale}, as a native ${req.locale} creator would write it (transcreate, don't translate literally; follow the glossary exactly)`}.
 
-The Reel is a silent video that pages through the slides of a carousel we also post. Start from the carousel's caption below: keep its message and call to action, but write it fresh for a Reel. Reel viewers see only the first line, so open with a different hook that makes sense on its own, and keep the whole caption to 2–5 short lines. Don't mention slides, pages, carousels or swiping. Pick 3–8 hashtags people search${english ? "" : " in that market"}.
+The Reel is a silent video that pages through the slides of a carousel we also post. Start from the carousel's caption below: keep its message and call to action, but write it fresh for a Reel. Reel viewers see only the first line, so open with a different hook that makes sense on its own, and keep the whole caption to 2–5 short lines besides the link. Don't mention slides, pages, carousels or swiping. Pick 3–8 hashtags people search${english ? "" : " in that market"}.
 
 <carousel_caption locale="en-US">
 ${req.master.caption}
@@ -260,7 +282,7 @@ function issuesFeedback(issues: CaptionIssue[]): string {
 export async function writeValidated(
   call: StructuredCall,
   args: { model: string; system: string; first: Anthropic.MessageParam; sourceText?: string },
-  rules: { bannedClaims: string[]; glossary: GlossaryTerm[]; platform?: "instagram" | "tiktok"; tiktokPhoto?: boolean },
+  rules: { bannedClaims: string[]; glossary: GlossaryTerm[]; linkLine?: string | null; platform?: "instagram" | "tiktok"; tiktokPhoto?: boolean },
   maxAttempts = 3,
 ): Promise<CopyResult> {
   const messages: Anthropic.MessageParam[] = [args.first];
@@ -287,7 +309,7 @@ export class Copywriter {
     return writeValidated(
       this.call,
       { model: this.models.master, system: buildSystemPrompt(req), first: buildMasterMessage(req) },
-      { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary, linkLine: screenshotLink(req.brand.app_store_url) },
     );
   }
 
@@ -300,7 +322,7 @@ export class Copywriter {
         first: buildTranscreateMessage(req),
         sourceText: req.master.caption,
       },
-      { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary, linkLine: screenshotLink(req.brand.app_store_url) },
     );
   }
 
@@ -313,7 +335,7 @@ export class Copywriter {
         first: buildReelMessage(req),
         sourceText: req.master.caption,
       },
-      { bannedClaims: req.brand.banned_claims, glossary: req.glossary },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary, linkLine: screenshotLink(req.brand.app_store_url) },
     );
   }
 
@@ -328,7 +350,7 @@ export class Copywriter {
         first: buildTikTokMessage(ctx),
         sourceText: req.master.caption,
       },
-      { bannedClaims: req.brand.banned_claims, glossary: req.glossary, platform: "tiktok", tiktokPhoto: req.mediaKind !== "video" },
+      { bannedClaims: req.brand.banned_claims, glossary: req.glossary, platform: "tiktok", tiktokPhoto: req.mediaKind !== "video", linkLine: screenshotLink(req.brand.app_store_url) },
     );
   }
 }

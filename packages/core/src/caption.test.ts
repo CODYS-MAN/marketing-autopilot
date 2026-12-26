@@ -7,6 +7,7 @@ import {
   IG_LIMITS,
   normalizeHashtags,
   parseCaptionOutput,
+  screenshotLink,
   validateCaption,
 } from "./caption";
 
@@ -117,5 +118,23 @@ describe("glossaryForLocale", () => {
     expect(glossaryForLocale(terms, "es-MX").map((t) => t.translation)).toEqual([null, "Tiempo en pantalla"]);
     expect(glossaryForLocale(terms, "es-ES").map((t) => t.translation)).toEqual([null, "Tiempo de uso"]);
     expect(glossaryForLocale(terms, "de-DE").map((t) => t.term)).toEqual(["Flashblock"]);
+  });
+});
+
+describe("the store link in TikTok captions", () => {
+  const link = screenshotLink("https://apps.apple.com/app/id6819303241?mt=8")!;
+  const codes = (caption: string) =>
+    validateCaption({ caption, hashtags: [] }, { platform: "tiktok", bannedClaims: [], glossary: [], linkLine: link }).map((i) => i.code);
+  it("drops what would make the link wrap", () => {
+    expect(link).toBe("apps.apple.com/app/id6819303241");
+    expect(screenshotLink("https://flashblock.app/")).toBe("flashblock.app");
+    expect(screenshotLink(null)).toBeNull();
+  });
+  it("must be exact and alone on a line below the hook", () => {
+    expect(codes(`Hook\nScreenshot this, tap the link:\n${link}\nMore`)).toEqual([]);
+    expect(codes(`Hook\nGet it: ${link}`)).toEqual(["link_line"]);
+    expect(codes(`Hook\nhttps://${link}`)).toEqual(["link_line"]);
+    expect(codes(`${link}\nHook`)).toEqual(["link_line"]);
+    expect(codes("Hook\napps.apple.com/app/id681930324")).toEqual(["link_line"]);
   });
 });

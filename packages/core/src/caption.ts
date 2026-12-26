@@ -15,6 +15,15 @@ export const TIKTOK_CAPTION_LIMITS = {
 } as const;
 const TIKTOK_PHOTO_TITLE_MAX = 90;
 
+/**
+ * The store link as TikTok captions show it. Nothing in a caption can be tapped, so viewers
+ * screenshot it and open the link from the screenshot. That only works when the whole link fits
+ * on one line: with "https://" it wraps, and the phone then finds just the first half.
+ */
+export function screenshotLink(url: string | null | undefined): string | null {
+  return url ? url.trim().replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").replace(/\/+$/, "") || null : null;
+}
+
 export function captionLimits(platform: "instagram" | "tiktok" = "instagram") {
   return platform === "tiktok" ? TIKTOK_CAPTION_LIMITS : IG_LIMITS;
 }
@@ -49,6 +58,8 @@ export interface CaptionRules {
   platform?: "instagram" | "tiktok";
   /** TikTok photo posts: the caption's first line becomes a title of at most 90 characters. */
   tiktokPhoto?: boolean;
+  /** A link the caption must show exactly like this, alone on its line (see `screenshotLink`). */
+  linkLine?: string | null;
   bannedClaims: string[];
   /** Glossary entries that apply to the target locale (plus locale-agnostic ones). */
   glossary: GlossaryTerm[];
@@ -61,6 +72,7 @@ export interface CaptionIssue {
     | "empty_caption"
     | "caption_too_long"
     | "title_too_long"
+    | "link_line"
     | "too_many_hashtags"
     | "invalid_hashtag"
     | "duplicate_hashtag"
@@ -128,6 +140,12 @@ export function validateCaption(output: Pick<CaptionOutput, "caption" | "hashtag
         message: `The first line is the TikTok photo title and has ${first.length} characters; keep it to ${TIKTOK_PHOTO_TITLE_MAX}.`,
       });
     }
+  }
+  if (rules.linkLine && !output.caption.split(/\r?\n/).slice(1).some((l) => l.trim() === rules.linkLine)) {
+    issues.push({
+      code: "link_line",
+      message: `The caption needs the link ${rules.linkLine} exactly like that, alone on its own line below the first line.`,
+    });
   }
   if (tags.length > limits.hashtagsMax) {
     issues.push({

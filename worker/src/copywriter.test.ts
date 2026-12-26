@@ -54,7 +54,7 @@ describe("writeValidated", () => {
     const { call } = scripted([{ caption: "Prueba la app", hashtags: [] }, { caption: "Prueba Flashblock", hashtags: [] }]);
     const w = new Copywriter(call, { master: "opus", localize: "sonnet" });
     const r = await w.transcreate({
-      brand,
+      brand: { ...brand, app_store_url: null },
       glossary: [{ term: "Flashblock" }],
       mediaKind: "image",
       briefTitle: "",
@@ -69,10 +69,26 @@ describe("writeValidated", () => {
   it("routes master to the master model and transcreation to the localize model", async () => {
     const { call, calls } = scripted([{ caption: "ok", hashtags: [] }]);
     const w = new Copywriter(call, { master: "opus", localize: "sonnet" });
-    const ctx = { brand, glossary: [], mediaKind: "image" as const, briefTitle: "", briefNotes: "" };
+    const ctx = { brand: { ...brand, app_store_url: null }, glossary: [], mediaKind: "image" as const, briefTitle: "", briefNotes: "" };
     await w.writeMaster({ ...ctx, images: [] });
     await w.transcreate({ ...ctx, locale: "de-DE", master: { caption: "ok", hashtags: [] } });
     expect(calls.map((c) => c.model)).toEqual(["opus", "sonnet"]);
+  });
+
+  it("sends every kind of caption back when the store link is missing", async () => {
+    const good = "Hook\nScreenshot this and tap the link:\napps.apple.com/app/id1";
+    const ctx = { brand, glossary: [], mediaKind: "carousel" as const, briefTitle: "", briefNotes: "" };
+    const master = { caption: "Hook", hashtags: [] };
+    for (const write of [
+      (w: Copywriter) => w.writeMaster({ ...ctx, images: [] }),
+      (w: Copywriter) => w.transcreate({ ...ctx, locale: "es-ES", master }),
+      (w: Copywriter) => w.writeReel({ ...ctx, locale: "en-US", master }),
+      (w: Copywriter) => w.writeTikTok({ ...ctx, locale: "en-US", master }),
+    ]) {
+      const { call } = scripted([{ caption: "Hook\nLink in bio", hashtags: [] }, { caption: good, hashtags: [] }]);
+      const r = await write(new Copywriter(call, { master: "opus", localize: "sonnet" }));
+      expect([r.attempts, r.output.caption]).toEqual([2, good]);
+    }
   });
 });
 
@@ -84,13 +100,16 @@ describe("prompts", () => {
     expect(s).toContain('"Flashblock" → never translate');
     expect(s).toContain('"Screen Time" → always "Tiempo de uso"');
   });
-  it("TikTok captions send people to an App Store search, Instagram ones to the link in bio", () => {
+  it("captions show the store link for a screenshot, and Instagram ones the link in bio too", () => {
     const ctx = { brand, glossary: [], mediaKind: "carousel" as const, briefTitle: "", briefNotes: "" };
     const tiktok = buildSystemPrompt({ ...ctx, platform: "tiktok" });
     expect(tiktok).toContain('Never write "link in bio"');
-    expect(tiktok).toContain('search "Flashblock" on the App Store');
-    expect(buildSystemPrompt({ ...ctx, platform: "tiktok", brand: { ...brand, app_store_url: null } })).not.toContain("on the App Store (in");
-    expect(buildSystemPrompt(ctx)).toContain('point to "link in bio"');
+    expect(tiktok).toContain("exactly as written: apps.apple.com/app/id1\n");
+    expect(buildSystemPrompt({ ...ctx, platform: "tiktok", brand: { ...brand, app_store_url: null } })).not.toContain("screenshot");
+    const instagram = buildSystemPrompt(ctx);
+    expect(instagram).toContain("exactly as written: apps.apple.com/app/id1\n");
+    expect(instagram).toContain("Get the app from the link in the BIO, or take a screenshot and tap this link:");
+    expect(buildSystemPrompt({ ...ctx, brand: { ...brand, app_store_url: null } })).toContain('Point to "link in bio"');
   });
   it("transcreation prompt names the locale and includes the reviewer note", () => {
     const m = buildTranscreateMessage({
