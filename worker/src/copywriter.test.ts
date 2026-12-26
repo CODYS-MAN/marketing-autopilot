@@ -84,6 +84,14 @@ describe("prompts", () => {
     expect(s).toContain('"Flashblock" → never translate');
     expect(s).toContain('"Screen Time" → always "Tiempo de uso"');
   });
+  it("TikTok captions send people to an App Store search, Instagram ones to the link in bio", () => {
+    const ctx = { brand, glossary: [], mediaKind: "carousel" as const, briefTitle: "", briefNotes: "" };
+    const tiktok = buildSystemPrompt({ ...ctx, platform: "tiktok" });
+    expect(tiktok).toContain('Never write "link in bio"');
+    expect(tiktok).toContain('search "Flashblock" on the App Store');
+    expect(buildSystemPrompt({ ...ctx, platform: "tiktok", brand: { ...brand, app_store_url: null } })).not.toContain("on the App Store (in");
+    expect(buildSystemPrompt(ctx)).toContain('point to "link in bio"');
+  });
   it("transcreation prompt names the locale and includes the reviewer note", () => {
     const m = buildTranscreateMessage({
       brand, glossary: [], mediaKind: "video", briefTitle: "", briefNotes: "", locale: "pt-BR",

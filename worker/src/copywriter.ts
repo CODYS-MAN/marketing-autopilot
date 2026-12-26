@@ -122,7 +122,7 @@ ${b.voice || "(not provided)"}
 <rules>
 - Only state things supported by the product facts. Ad and post claims must match what the App Store listing says.
 - Never use these claims or phrases, in any language: ${b.banned_claims.length ? b.banned_claims.map((c) => `"${c}"`).join(", ") : "(none listed)"}.
-${tiktok ? TIKTOK_RULES : INSTAGRAM_RULES}
+${tiktok ? tiktokRules(b) : INSTAGRAM_RULES}
 - Put hashtags only in the "hashtags" array (no leading #, letters/digits/underscore only), never in the caption body.
 </rules>
 
@@ -135,10 +135,13 @@ const INSTAGRAM_RULES = `- Instagram limits: caption plus hashtags at most ${IG_
 - Links in Instagram captions are not clickable; point to "link in bio" instead of pasting the URL.
 - Start with a hook that works in the first 125 characters, since Instagram truncates there.`;
 
-const TIKTOK_RULES = `- TikTok style: short and spoken, like the creator talking to camera. 1–3 short lines; no long paragraphs.
+/** A small TikTok account has no link people can tap, not even in its bio, so send them to a search. */
+const tiktokRules = (b: CopyContext["brand"]) => `- TikTok style: short and spoken, like the creator talking to camera. 1–3 short lines; no long paragraphs.
 - The first line is the hook and, on photo posts, the post's title: at most 90 characters, no hashtags.
 - Caption plus hashtags at most 2200 characters. Use 3–6 hashtags that people on TikTok actually search (topic + niche + one broad one).
-- Links aren't clickable on TikTok; say "link in bio" instead of pasting a URL.`;
+- Nothing on TikTok can be tapped, neither a URL in the caption nor one in the bio. Never write "link in bio" or paste a URL, even if the call to action or the caption you start from does. ${
+    b.app_store_url ? `Keep the offer, but say how to find it: search "${b.name}" on the App Store (in the caption's language).` : `Keep the offer and name ${b.name}, without saying where to tap.`
+  }`;
 
 function describeMedia(ctx: CopyContext, imageCount: number): string {
   const kind =
