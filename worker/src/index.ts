@@ -1,6 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { randomBytes } from "node:crypto";
 import type { JobPayloads } from "@ma/core";
+import { type AdsDeps, handleAdsFindCompetitors, handleAdsLookUpCompetitor, handleAdsSummarize, handleAdsSyncAll, handleAdsSyncLibrary, markAdsJobFailed } from "./ads/handlers";
+import { MetaAdLibrary } from "./ads/meta-library";
+import { sampleAdLibrary } from "./ads/sample";
 import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
 import { anthropicStructuredStream, anthropicWebResearch, type StructuredStream, type WebResearch } from "./claude";
 import { anthropicStructuredCall, Copywriter, ModelRefusalError } from "./copywriter";
@@ -64,6 +67,15 @@ const blogDeps: BlogDeps = {
   },
   model: env.CLAUDE_MASTER_MODEL,
 };
+const adsDeps: AdsDeps = {
+  db,
+  claude: playbookDeps.claude,
+  research: blogDeps.research,
+  model: env.CLAUDE_MASTER_MODEL,
+  summaryModel: env.CLAUDE_LOCALIZE_MODEL,
+  library: (token) => new MetaAdLibrary({ token, version: env.IG_GRAPH_VERSION }),
+  sample: env.ADS_SAMPLE_DATA === "1" ? sampleAdLibrary() : null,
+};
 function getWriter(): Copywriter {
   writer ??= new Copywriter(anthropicStructuredCall(claudeClient()), {
     master: env.CLAUDE_MASTER_MODEL,
@@ -102,6 +114,7 @@ await runLanes(db, {
     await markReelFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markMusicChangeFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markAdsJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
     generate_captions: (job) =>
@@ -150,6 +163,13 @@ await runLanes(db, {
       const r = await handleRunBlog(blogDeps);
       if (r.started || r.skipped) log.info("blog runs", r);
     },
+    ads_find_competitors: (job) => handleAdsFindCompetitors(adsDeps, job.payload as JobPayloads["ads_find_competitors"]),
+    ads_look_up_competitor: (job) => handleAdsLookUpCompetitor(adsDeps, job.payload as JobPayloads["ads_look_up_competitor"]),
+    ads_sync_library: (job) => handleAdsSyncLibrary(adsDeps, job.payload as JobPayloads["ads_sync_library"]),
+    ads_sync_all: async () => {
+      log.info("ad library refresh", await handleAdsSyncAll(adsDeps));
+    },
+    ads_summarize: (job) => handleAdsSummarize(adsDeps, job.payload as JobPayloads["ads_summarize"]),
     refresh_tiktok_tokens: async () => {
       if (!tiktokApi) return;
       log.info("TikTok tokens checked", await handleRefreshTikTokTokens(db, tiktokApi));

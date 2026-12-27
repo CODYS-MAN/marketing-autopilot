@@ -10,7 +10,7 @@ export type Handler = (job: Job, ctx: { attempt: number; maxAttempts: number }) 
  * Jobs that take many minutes, or need the slide browser or ffmpeg. They run one at a time in the slow
  * lane, so a person's own upload, an approval or a post that is due never waits behind them.
  */
-export const SLOW_JOBS: readonly JobType[] = ["build_template", "generate_playbook_posts", "make_reel", "blog_find_topics", "blog_write_article"];
+export const SLOW_JOBS: readonly JobType[] = ["build_template", "generate_playbook_posts", "make_reel", "blog_find_topics", "blog_write_article", "ads_find_competitors", "ads_look_up_competitor"];
 
 /** A running job renews its lock this often… */
 const HEARTBEAT_MS = 60_000;

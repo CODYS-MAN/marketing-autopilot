@@ -37,6 +37,8 @@ const EnvSchema = z.object({
   FFMPEG_PATH: z.string().default("ffmpeg"),
   /** "0" skips the second template pass (Claude compares its rendered template with the reference). */
   PLAYBOOK_REFINE: z.enum(["0", "1"]).default("1"),
+  /** "1" shows made-up competitor ads instead of asking Meta. For trying the Ads page only. */
+  ADS_SAMPLE_DATA: z.enum(["0", "1"]).default("0"),
 });
 
 export type WorkerEnv = z.infer<typeof EnvSchema>;

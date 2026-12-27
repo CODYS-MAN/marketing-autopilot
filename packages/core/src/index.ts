@@ -15,3 +15,4 @@ export * from "./music";
 export * from "./score";
 export * from "./progress";
 export * from "./retention";
+export * from "./ads";
