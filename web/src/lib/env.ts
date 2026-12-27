@@ -21,6 +21,11 @@ export const serverEnv = {
   metaAppId: () => req("META_APP_ID"),
   metaAppSecret: () => req("META_APP_SECRET"),
   metaLoginConfigId: () => req("META_LOGIN_CONFIG_ID"),
+  /**
+   * A second login configuration of the same app, for competitor ads: a *user* token with ads_read.
+   * Empty = the Ads page can't connect to Meta yet.
+   */
+  metaAdLibraryConfigId: () => process.env.META_ADLIB_LOGIN_CONFIG_ID ?? "",
   igGraphVersion: () => process.env.IG_GRAPH_VERSION ?? "v27.0",
   /** TikTok app (developers.tiktok.com → your app): Login Kit + Content Posting API. */
   tiktokClientKey: () => req("TIKTOK_CLIENT_KEY"),

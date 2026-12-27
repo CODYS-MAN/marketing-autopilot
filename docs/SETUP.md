@@ -50,7 +50,7 @@ Create a key at <https://console.anthropic.com/> and set `ANTHROPIC_API_KEY`. Th
 
 Copy `.env.example` to `.env` at the repo root; every variable is documented there. In production:
 
-- **Dashboard** (for example on Vercel), set: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `ALLOWED_EMAILS`, `META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID`.
+- **Dashboard** (for example on Vercel), set: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `ALLOWED_EMAILS`, `META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID` (and `META_ADLIB_LOGIN_CONFIG_ID` for section 9).
 - **Worker** (Docker on Fly.io, Railway, or your Mac), set: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, and optionally the model and tuning variables.
 
 ## 6. First run checklist
@@ -130,3 +130,19 @@ Notes:
 Web search must be allowed for the Claude API organization (Claude Console → Settings → Capabilities). It costs $10 per 1,000 searches on top of the tokens; an article uses up to 10 searches and a topic search up to 12.
 
 A published change shows on the website within about 5 minutes, because Netlify keeps a copy for that long.
+
+## 9. Ads: competitors (optional)
+
+Suggestions, pasted lists, TikTok links and ads added by hand work without any setup. Reading competitors' Meta ads needs these steps:
+
+1. **Confirm your identity** at [facebook.com/ID](https://www.facebook.com/ID) with the Facebook account that will connect. Meta can take a few days.
+2. In the Meta app from section 2, open **Facebook Login for Business → Configurations** and create a second configuration: a **user access token** with the permission `ads_read` only. Keep the Instagram one as it is.
+3. Under **Facebook Login for Business → Settings → Valid OAuth Redirect URIs**, add `https://<your APP_URL host>/api/ads/meta/callback`.
+4. Set `META_ADLIB_LOGIN_CONFIG_ID` on the dashboard, then choose **Ads → Connect Meta** as a workspace owner.
+
+The login lasts about 60 days. The Ads page warns a week before it ends; connect again to renew it. Ads are refreshed once a day.
+
+- Meta only gives ads that reached the EU, the UK or Brazil in the past year, and not their button, landing page or picture. Cards link to the public Ad Library for the picture.
+- Finding competitors and matching names use Claude with web search ($10 per 1,000 searches, plus tokens).
+- Meta's [Ad Library API page](https://www.facebook.com/ads/library/api/) limits sharing the raw data to people who also confirmed their identity and accepted its Platform Policy. Check this before inviting teammates to a workspace that uses it.
+- To try the page before Meta approves you, set `ADS_SAMPLE_DATA=1` on a local worker.

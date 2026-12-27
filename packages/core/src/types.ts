@@ -214,7 +214,12 @@ export type JobType =
   | "blog_write_article"
   | "run_blog"
   | "make_reel"
-  | "change_reel_music";
+  | "change_reel_music"
+  | "ads_find_competitors"
+  | "ads_look_up_competitor"
+  | "ads_sync_library"
+  | "ads_sync_all"
+  | "ads_summarize";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -252,6 +257,16 @@ export interface JobPayloads {
   /** Puts another track under a finished Reel, or none. */
   /** `compose`: Claude writes new music, instead of a track from the brand kit. */
   change_reel_music: { brief_id: string; track_id: string | null; compose?: boolean };
+  /** Researches competitors and adds them as suggestions. */
+  ads_find_competitors: { brand_id: string };
+  /** Finds a competitor's website, TikTok name and Facebook Page. page_only: just the Page. */
+  ads_look_up_competitor: { brand_id: string; competitor_id: string; page_only?: boolean };
+  /** Reads one competitor's ads from the ad library. */
+  ads_sync_library: { brand_id: string; competitor_id: string };
+  /** Starts ads_sync_library for every competitor, once a day. */
+  ads_sync_all: Record<string, never>;
+  /** Describes what a competitor's ads have in common. */
+  ads_summarize: { brand_id: string; competitor_id: string };
 }
 
 export interface Job<T extends JobType = JobType> {

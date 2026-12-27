@@ -74,6 +74,17 @@ The **Blog** page is a content factory for the product's website. It writes one 
 
 `run_blog` runs every 15 minutes and starts the article when it's due. It skips the day while 3 articles wait for approval, and looks for new topics when fewer than 4 ideas are left. Setup: [docs/SETUP.md § 8](docs/SETUP.md).
 
+## Ads
+
+The **Ads** page collects competitors and the ads they show. Performance and launching come later.
+
+1. **Competitors** (`ads_find_competitors`): Claude reads the website and product facts, searches the web and suggests companies with a reason. A person confirms, removes or adds them.
+2. **Matching** (`ads_look_up_competitor`): finds the website, Facebook Page and TikTok advertiser. When several fit, the page asks which one it is.
+3. **Ads** (`ads_sync_library`, daily for every competitor through `ads_sync_all`): reads the Meta Ad Library through the `AdLibraryProvider` interface in `packages/core/src/ads/providers.ts`, so another source can be added. TikTok ads are links to its public library plus manual entry, because TikTok's terms don't allow this use of its data.
+4. **Patterns** (`ads_summarize`): Claude names the angles and offers, each tied to the ads it came from. Counts and days running come from the database, not from Claude.
+
+Setup: [docs/SETUP.md](docs/SETUP.md) → 9.
+
 ## UGC outreach
 
 The **UGC** page finds creators, sends them paid offers and tracks the replies. Details: [docs/ugc/FIND-CREATORS-PROMPT.md](docs/ugc/FIND-CREATORS-PROMPT.md).
@@ -131,6 +142,12 @@ Database smoke test (on an empty local database): checks covering RLS, the statu
 docker exec -i supabase_db_marketing-autopilot psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/smoke.sql
 ```
 
+The ads jobs also have tests against a real local database, with Claude and Meta faked. They are skipped unless you name one (values from `supabase status`), and refuse a database on another machine:
+
+```bash
+TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_SERVICE_KEY=<service role key> pnpm exec vitest run worker/src/ads
+```
+
 ### Worker in Docker
 
 ```bash
@@ -143,7 +160,7 @@ docker run --env-file .env marketing-autopilot-worker
 
 The worker is a plain long-running process: don't run it in Supabase Edge Functions, which stop at 150 s. Run **one** copy. It works in lanes (`worker/src/jobs.ts`):
 
-- **One slow lane** for templates, playbook posts, Reels and blog articles, one job at a time.
+- **One slow lane** for templates, playbook posts, Reels, blog articles and competitor searches, one job at a time.
 - **Three fast lanes** for everything else: captions, publishing, stats, UGC email. `WORKER_FAST_LANES` changes the number, which also caps how many jobs talk to Claude at once.
 
 A running job renews its lock every minute. One that hasn't for 5 minutes was cut off (a crash or a deploy) and starts again. Picking posting times and refreshing TikTok logins use locks inside the process (`worker/src/locks.ts`), so a second copy would need those moved to the database first.

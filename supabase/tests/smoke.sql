@@ -274,9 +274,64 @@ select pg_temp.check((select count(*) from music_tracks) = 0, 'non-members see n
 select pg_temp.expect_error($$insert into music_tracks (brand_id, title, mood, storage_path, seconds, license)
   select v, 'Rain', 'calm', v || '/rain.mp3', 60, 'x' from ids where k = 'brand'$$, 'non-members cannot add music');
 
+-- Ads: competitors are shared within the brand, library data is the worker's, tokens stay in Vault.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into ads_settings (brand_id, website) select v, 'flashblock.app' from ids where k = 'brand';
+select pg_temp.expect_error($$update ads_settings set website = 'https://flashblock.app/x'$$, 'a website is stored as a domain');
+insert into ads_competitors (brand_id, name) select v, 'Opal' from ids where k = 'brand';
+insert into ids select 'competitor', id from ads_competitors where name = 'Opal';
+select pg_temp.expect_error($$insert into ads_competitors (brand_id, name) select v, ' opal' from ids where k = 'brand'$$, 'the same competitor twice is refused');
+insert into ads_competitor_identities (brand_id, competitor_id, kind, external_id, status)
+  select b.v, c.v, 'facebook_page', '11111', 'confirmed' from ids b, ids c where b.k = 'brand' and c.k = 'competitor';
+select pg_temp.expect_error($$insert into ads_competitor_identities (brand_id, competitor_id, kind, external_id)
+  select b.v, c.v, 'facebook_page', 'not-a-page-id' from ids b, ids c where b.k = 'brand' and c.k = 'competitor'$$, 'a Page ID is a number');
+insert into ads_library_ads (brand_id, competitor_id, provider, platform, external_id)
+  select b.v, c.v, 'manual', 'tiktok', 'mine' from ids b, ids c where b.k = 'brand' and c.k = 'competitor';
+select pg_temp.expect_error($$insert into ads_library_ads (brand_id, competitor_id, provider, platform)
+  select b.v, c.v, 'meta_ad_library', 'meta' from ids b, ids c where b.k = 'brand' and c.k = 'competitor'$$, 'members cannot write library ads');
+select pg_temp.expect_error($$update ads_library_ads set reach_eu = 5$$, 'members cannot change what the library says');
+select pg_temp.expect_error($$update ads_library_ads set landing_url = 'javascript:alert(1)'$$, 'a landing page must be a web address');
+select pg_temp.expect_error($$insert into ads_library_syncs (brand_id, competitor_id, result)
+  select b.v, c.v, 'ok' from ids b, ids c where b.k = 'brand' and c.k = 'competitor'$$, 'members cannot write refreshes');
+select pg_temp.expect_error($$insert into ads_connections (brand_id, kind) select v, 'meta_ad_library' from ids where k = 'brand'$$, 'members cannot write connections');
+select pg_temp.expect_error($$select store_ads_token((select v from ids where k = 'brand'), 'meta_ad_library', 'x', now(), null)$$, 'authenticated cannot write ads tokens');
+insert into jobs (type, payload) select 'ads_find_competitors', jsonb_build_object('brand_id', v) from ids where k = 'brand';
+select pg_temp.expect_error($$insert into jobs (type, payload) values ('ads_find_competitors', '{}')$$, 'an ads job must name a brand');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_sync_all', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'members cannot start the daily refresh');
+insert into jobs (type, payload, dedupe_key) values ('make_reel', '{}', 'policy-check');
+
+select pg_temp.as_service();
+insert into ids select 'ads_connection', store_ads_token(v, 'meta_ad_library', 'EAA-one', now() + interval '60 days', '00000000-0000-0000-0000-00000000000a') from ids where k = 'brand';
+select store_ads_token(v, 'meta_ad_library', 'EAA-two', now() + interval '60 days', '00000000-0000-0000-0000-00000000000a') from ids where k = 'brand';
+select pg_temp.check(get_ads_token((select v from ids where k = 'ads_connection')) = 'EAA-two', 'connecting again replaces the ads token');
+select pg_temp.check((select count(*) from ads_connections) = 1, 'one Ad Library connection per brand');
+insert into ads_library_ads (brand_id, competitor_id, provider, platform, external_id)
+  select b.v, c.v, 'meta_ad_library', 'meta', '1' from ids b, ids c where b.k = 'brand' and c.k = 'competitor';
+
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check((select status from ads_connections) = 'connected', 'members see the state of the connection');
+select pg_temp.expect_error($$select token_secret_id from ads_connections$$, 'members cannot see where the ads token is');
+select pg_temp.expect_error($$select get_ads_token((select v from ids where k = 'ads_connection'))$$, 'authenticated cannot read ads tokens');
+update ads_library_ads set cta = 'Install' where external_id = '1';
+select pg_temp.check((select cta from ads_library_ads where external_id = '1') = 'Install', 'members can fill in the button');
+delete from ads_library_ads;
+select pg_temp.check((select array_agg(external_id) from ads_library_ads) = '{1}', 'members can delete only ads added by hand');
+
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from ads_competitors) + (select count(*) from ads_library_ads) + (select count(*) from ads_connections)
+  + (select count(*) from ads_settings) + (select count(*) from ads_competitor_identities) + (select count(*) from ads_library_sync_latest) = 0, 'non-members see nothing of the ads module');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_find_competitors', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot start ads jobs');
+delete from ads_connections;
+select pg_temp.as_service();
+select pg_temp.check((select count(*) from ads_connections) = 1, 'non-members cannot disconnect');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+delete from ads_connections;
+reset role;
+select pg_temp.check((select count(*) from ads_connections) = 0 and (select count(*) from vault.secrets where name like 'ads_token_%') = 0, 'an owner can disconnect, which deletes the token');
+
 -- Platform plumbing.
 reset role;
-select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs', 'sync-post-stats')) = 3, 'pg_cron jobs scheduled');
+select pg_temp.check((select count(*) from cron.job where jobname in ('refresh-ig-tokens-daily', 'prune-finished-jobs', 'sync-post-stats', 'sync-ads-library-daily')) = 4, 'pg_cron jobs scheduled');
 select pg_temp.check((select not public and 'image/jpeg' = any (allowed_mime_types) from storage.buckets where id = 'media'), 'private media bucket');
 select pg_temp.check((select bool_and(relrowsecurity) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'), 'RLS enabled on every public table');
 delete from accounts;
