@@ -3,6 +3,40 @@
 -- Runs in one transaction and rolls back. Prints PASS lines; any failure raises and stops.
 begin;
 
+-- The live project gave anon and authenticated everything on each new table, view, sequence and
+-- function. A local database doesn't, which would hide a limit that only exists here. So: open
+-- everything up the way live was, then run the permission statements again of the migration that
+-- closes it and of every later one (the Supabase CLI keeps the statements it applied).
+alter default privileges for role postgres in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on functions to anon, authenticated, service_role;
+grant all on all tables in schema public to anon, authenticated, service_role;
+grant all on all sequences in schema public to anon, authenticated, service_role;
+do $$
+declare
+  q text;
+  n int := 0;
+begin
+  if not has_table_privilege('anon', 'public.accounts', 'TRUNCATE') or not has_column_privilege('authenticated', 'public.ugc_settings', 'mailbox_status', 'UPDATE') then
+    raise exception 'FAIL the broad live permissions were not simulated';
+  end if;
+  for q in
+    select regexp_replace(s, '^(\s*--[^\n]*\n|\s+)+', '')
+      from supabase_migrations.schema_migrations m, unnest(m.statements) with ordinality as u(s, i)
+     where m.version >= '20261227000001'
+     order by m.version, u.i
+  loop
+    if q ~* '^(grant|revoke|alter\s+default\s+privileges)\s' then
+      execute q;
+      n := n + 1;
+    end if;
+  end loop;
+  if n = 0 then
+    raise exception 'FAIL 20261227000001_table_permissions.sql is not applied to this database';
+  end if;
+  raise notice 'PASS broad live permissions simulated, then % permission statements replayed', n;
+end $$;
+
 create temp table ids (k text primary key, v uuid);
 grant all on ids to authenticated, service_role;
 
@@ -207,8 +241,8 @@ insert into variants (owner_id, brief_id, account_id, locale, platform, kind, ca
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 update variants set status = 'approved' where brief_id = (select v from ids where k = 'brief2');
 update variants set status = 'scheduled' where brief_id = (select v from ids where k = 'brief2');
-delete from accounts;
-select pg_temp.check((select count(*) from accounts) = 1, 'members cannot delete accounts');
+select pg_temp.expect_error($$delete from accounts$$, 'members cannot delete accounts');
+select pg_temp.check((select count(*) from accounts) = 1, 'the account is still there');
 select pg_temp.expect_error($$select disconnect_account((select v from ids where k = 'account'))$$, 'members cannot call disconnect_account');
 select pg_temp.as_service();
 select disconnect_account((select v from ids where k = 'account'));
@@ -328,6 +362,193 @@ select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 delete from ads_connections;
 reset role;
 select pg_temp.check((select count(*) from ads_connections) = 0 and (select count(*) from vault.secrets where name like 'ads_token_%') = 0, 'an owner can disconnect, which deletes the token');
+
+-- ---------------------------------------------------------------------------
+-- Permissions, starting from the broad live ones (see the top of this file)
+-- ---------------------------------------------------------------------------
+reset role;
+
+-- Refused by a missing permission, not by a policy, a trigger or a typo.
+create or replace function pg_temp.expect_denied(sql text, label text) returns void language plpgsql as $$
+begin
+  begin
+    execute sql;
+  exception when insufficient_privilege then
+    if sqlerrm not like 'permission denied for %' then
+      raise exception 'FAIL % - refused for another reason: %', label, sqlerrm;
+    end if;
+    raise notice 'PASS % (%)', label, sqlerrm;
+    return;
+  end;
+  raise exception 'FAIL % - statement succeeded but should have been denied', label;
+end $$;
+create or replace function pg_temp.as_anon() returns void language plpgsql as $$
+begin
+  perform set_config('role', 'anon', true);
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+end $$;
+
+-- The complete list: what signed-in members may do. Everything else is closed, and anon has nothing.
+-- A new table, or a new grant, belongs in this list too.
+create temp table expected_grants (rel text, privs text);
+insert into expected_grants values
+  ('account_stats', 'SELECT'), ('account_stats_latest', 'SELECT'),
+  ('accounts', 'SELECT,UPDATE'),
+  ('ads_competitor_counts', 'SELECT'), ('ads_competitor_countries', 'SELECT'),
+  ('ads_competitor_identities', 'DELETE,INSERT,SELECT,UPDATE'), ('ads_competitor_summaries', 'SELECT'),
+  ('ads_competitors', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('ads_connections', 'DELETE'), ('ads_connections.brand_id', 'SELECT'), ('ads_connections.created_at', 'SELECT'),
+  ('ads_connections.expires_at', 'SELECT'), ('ads_connections.id', 'SELECT'), ('ads_connections.kind', 'SELECT'),
+  ('ads_connections.last_error', 'SELECT'), ('ads_connections.rate_limited_until', 'SELECT'),
+  ('ads_connections.status', 'SELECT'), ('ads_connections.updated_at', 'SELECT'),
+  ('ads_library_ads', 'DELETE,INSERT,SELECT'), ('ads_library_ads.cta', 'UPDATE'), ('ads_library_ads.landing_url', 'UPDATE'),
+  ('ads_library_sync_latest', 'SELECT'), ('ads_library_syncs', 'SELECT'),
+  ('ads_settings', 'SELECT'), ('ads_settings.brand_id', 'INSERT,UPDATE'),
+  ('ads_settings.finding_competitors', 'INSERT,UPDATE'), ('ads_settings.website', 'INSERT,UPDATE'),
+  ('audiences', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('audit_log', 'INSERT,SELECT'), ('audit_log_id_seq', 'SELECT,USAGE'),
+  ('blog_articles', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('blog_settings', 'SELECT'), ('blog_settings.active', 'INSERT,UPDATE'), ('blog_settings.author', 'INSERT,UPDATE'),
+  ('blog_settings.brand_id', 'INSERT,UPDATE'), ('blog_settings.directions', 'INSERT,UPDATE'),
+  ('blog_settings.finding_topics', 'INSERT,UPDATE'), ('blog_settings.run_days', 'INSERT,UPDATE'),
+  ('blog_settings.run_time', 'INSERT,UPDATE'), ('blog_settings.site_host', 'INSERT,UPDATE'),
+  ('blog_settings.tagline', 'INSERT,UPDATE'), ('blog_settings.timezone', 'INSERT,UPDATE'),
+  ('brand_assets', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('brand_invites', 'DELETE,INSERT,SELECT'), ('brand_members', 'DELETE,SELECT'),
+  ('brands', 'DELETE,INSERT,SELECT,UPDATE'), ('briefs', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('glossary_terms', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('jobs', 'INSERT,SELECT'), ('jobs_id_seq', 'SELECT,USAGE'),
+  ('music_tracks', 'DELETE,INSERT,SELECT,UPDATE'), ('pain_points', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('playbooks', 'DELETE,INSERT,SELECT,UPDATE'),
+  ('post_stats', 'SELECT'), ('post_stats_latest', 'SELECT'),
+  ('ugc_creators', 'DELETE,INSERT,SELECT,UPDATE'), ('ugc_messages', 'SELECT'),
+  ('ugc_settings', 'SELECT'), ('ugc_settings.brand_id', 'INSERT,UPDATE'), ('ugc_settings.brief', 'INSERT,UPDATE'),
+  ('ugc_settings.daily_limit', 'INSERT,UPDATE'), ('ugc_settings.from_email', 'INSERT,UPDATE'),
+  ('ugc_settings.from_name', 'INSERT,UPDATE'), ('ugc_settings.imap_host', 'INSERT,UPDATE'),
+  ('ugc_settings.imap_port', 'INSERT,UPDATE'), ('ugc_settings.paused', 'INSERT,UPDATE'),
+  ('ugc_settings.smtp_host', 'INSERT,UPDATE'), ('ugc_settings.smtp_port', 'INSERT,UPDATE'),
+  ('ugc_settings.username', 'INSERT,UPDATE'),
+  ('variants', 'DELETE,SELECT,UPDATE');
+create temp view actual_grants as
+  select who, rel, string_agg(priv, ',' order by priv) as privs
+    from (
+      select a.grantee, c.relname::text, a.privilege_type
+        from pg_class c cross join lateral aclexplode(c.relacl) a where c.relnamespace = 'public'::regnamespace
+      union all
+      select a.grantee, c.relname || '.' || t.attname, a.privilege_type
+        from pg_class c join pg_attribute t on t.attrelid = c.oid cross join lateral aclexplode(t.attacl) a where c.relnamespace = 'public'::regnamespace
+    ) g(grantee, rel, priv)
+    cross join lateral (select case g.grantee when 0 then 'public' else pg_get_userbyid(g.grantee)::text end) w(who)
+   where who in ('public', 'anon', 'authenticated')
+   group by who, rel;
+do $$
+declare
+  diff text;
+begin
+  select string_agg(line, E'\n' order by line) into diff from (
+    (select 'not expected: ' || who || ' ' || rel || ' ' || privs as line from actual_grants
+      where not exists (select 1 from expected_grants e where who = 'authenticated' and e.rel = actual_grants.rel and e.privs = actual_grants.privs))
+    union all
+    (select 'missing: authenticated ' || e.rel || ' ' || e.privs from expected_grants e
+      where not exists (select 1 from actual_grants a where a.who = 'authenticated' and a.rel = e.rel and a.privs = e.privs))
+  ) d;
+  if diff is not null then
+    raise exception E'FAIL permissions differ from the list\n%', diff;
+  end if;
+  raise notice 'PASS members have exactly the listed permissions; signed-out visitors have none';
+end $$;
+
+-- What the app does with the member's own session keeps working (the same upserts it sends).
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into ugc_settings (brand_id, brief) select v, '{"offer": "one"}' from ids where k = 'brand'
+  on conflict (brand_id) do update set brand_id = excluded.brand_id, brief = excluded.brief;
+insert into ugc_settings (brand_id, from_name, from_email, username, smtp_host, smtp_port, imap_host, imap_port, daily_limit, paused)
+  select v, 'A', 'a@test.local', 'a@test.local', 'smtp.test.local', 465, 'imap.test.local', 993, 20, false from ids where k = 'brand'
+  on conflict (brand_id) do update set brand_id = excluded.brand_id, from_name = excluded.from_name, from_email = excluded.from_email,
+    username = excluded.username, smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port, imap_host = excluded.imap_host,
+    imap_port = excluded.imap_port, daily_limit = excluded.daily_limit, paused = excluded.paused;
+select pg_temp.check((select brief ->> 'offer' = 'one' and daily_limit = 20 from ugc_settings), 'a member can save the UGC brief and mailbox settings');
+select set_ugc_mailbox_password((select v from ids where k = 'brand'), 'app-password');
+select pg_temp.check((select password_secret_id is not null from ugc_settings), 'a member can set the mailbox password');
+insert into blog_settings (brand_id, site_host, author, tagline, directions, run_days, run_time, timezone, active)
+  select v, 'smoke.test', 'A', 't', 'd', '{1}', '10:00', 'UTC', true from ids where k = 'brand'
+  on conflict (brand_id) do update set brand_id = excluded.brand_id, site_host = excluded.site_host, author = excluded.author,
+    tagline = excluded.tagline, directions = excluded.directions, run_days = excluded.run_days, run_time = excluded.run_time,
+    timezone = excluded.timezone, active = excluded.active;
+update blog_settings set finding_topics = true;
+insert into ads_settings (brand_id, website, finding_competitors) select v, 'smoke.test', true from ids where k = 'brand'
+  on conflict (brand_id) do update set brand_id = excluded.brand_id, website = excluded.website, finding_competitors = excluded.finding_competitors;
+select pg_temp.check((select b.finding_topics and s.website = 'smoke.test' from blog_settings b join ads_settings s using (brand_id)), 'a member can save the blog and ads settings');
+insert into audit_log (action, entity) values ('smoke', 'brand');
+insert into ugc_creators (brand_id, platform, handle, contact_email) select v, 'tiktok', 'creator', 'c@test.local' from ids where k = 'brand'
+  on conflict (brand_id, platform, handle) do nothing;
+update ugc_creators set status = 'skipped';
+insert into blog_articles (brand_id, title) select v, 'Smoke article' from ids where k = 'brand';
+insert into blog_articles (brand_id, title) select v, 'Smoke draft' from ids where k = 'brand';
+update blog_articles set status = 'writing', research = null;
+
+-- Fields that belong to the worker or the server.
+select pg_temp.expect_denied($$update ugc_settings set mailbox_status = 'connected'$$, 'members cannot mark the mailbox as connected');
+select pg_temp.expect_denied($$update ugc_settings set password_secret_id = null$$, 'members cannot change where the mailbox password is');
+select pg_temp.expect_denied($$update ugc_settings set imap_last_uid = 1$$, 'members cannot change how far the inbox was read');
+select pg_temp.expect_denied($$insert into ugc_settings (brand_id, mailbox_status) select v, 'connected' from ids where k = 'brand'$$, 'members cannot create settings with a connection state');
+select pg_temp.expect_denied($$update blog_settings set last_run_on = current_date$$, 'members cannot change when the blog last ran');
+select pg_temp.expect_denied($$update ads_settings set last_error = 'x'$$, 'members cannot change the ads worker''s error');
+select pg_temp.expect_denied($$update ads_library_ads set reach_eu = 5$$, 'members cannot change an ad''s reach');
+select pg_temp.expect_denied($$select token_secret_id from ads_connections$$, 'members cannot see where an ads token is');
+select pg_temp.expect_denied($$insert into ads_connections (brand_id, kind) select v, 'meta_ad_library' from ids where k = 'brand'$$, 'members cannot create ads connections');
+select pg_temp.expect_denied($$update ads_connections set status = 'connected'$$, 'members cannot change ads connections');
+select pg_temp.expect_denied($$update jobs set status = 'done'$$, 'members cannot change jobs');
+select pg_temp.expect_denied($$delete from jobs$$, 'members cannot delete jobs');
+select pg_temp.expect_denied($$update audit_log set action = 'x'$$, 'members cannot rewrite the audit log');
+select pg_temp.expect_denied($$delete from audit_log$$, 'members cannot delete the audit log');
+select pg_temp.expect_denied($$update brand_members set role = 'owner'$$, 'members cannot change roles');
+select pg_temp.expect_denied($$insert into variants (brief_id, account_id, locale, platform, kind) select b.v, a.v, 'es-ES', 'instagram', 'reel' from ids b, ids a where b.k = 'brief' and a.k = 'account'$$, 'members cannot create posts');
+select pg_temp.expect_denied($$update post_stats set views = 1$$, 'members cannot change stats');
+select pg_temp.expect_denied($$delete from ugc_messages$$, 'members cannot delete messages');
+-- Truncate ignores row level security, so it would empty the table for every brand.
+select pg_temp.expect_denied($$truncate brands cascade$$, 'members cannot truncate');
+select pg_temp.expect_denied($$select setval('jobs_id_seq', 1)$$, 'members cannot reset a sequence');
+
+-- The worker still does its part.
+select pg_temp.as_service();
+update ugc_settings set mailbox_status = 'connected', imap_last_uid = 5;
+update blog_settings set last_run_on = current_date;
+update ads_settings set finding_competitors = false, last_error = 'x';
+insert into ugc_messages (brand_id, creator_id, direction, kind) select brand_id, id, 'in', 'reply' from ugc_creators;
+insert into audit_log (owner_id, actor, action, entity) values (null, 'worker', 'smoke', 'brand');
+insert into jobs (owner_id, type) values (null, 'sync_post_stats') on conflict do nothing;
+update blog_articles set status = 'review', slug = 'smoke-' || left(id::text, 8), description = 'd', body_md = 'text';
+select pg_temp.check((select mailbox_status = 'connected' from ugc_settings) and (select count(*) from ugc_messages) = 1, 'the worker writes its fields');
+
+-- Signed-out visitors: published articles of a site through the function, and no table.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+update blog_articles set status = 'published' where title = 'Smoke article';
+select pg_temp.as_anon();
+select pg_temp.check((select count(*) = 1 and min(title) = 'Smoke article' and min(body_md) = '' from blog_public_articles('smoke.test')), 'visitors see the published article and not the draft');
+select pg_temp.expect_denied($$select 1 from blog_articles$$, 'visitors cannot read the articles table');
+select pg_temp.expect_denied($$select 1 from brands$$, 'visitors cannot read brands');
+select pg_temp.expect_denied($$select 1 from post_stats_latest$$, 'visitors cannot read a view');
+select pg_temp.expect_denied($$insert into jobs (type) values ('sync_post_stats')$$, 'visitors cannot start jobs');
+select pg_temp.expect_denied($$truncate jobs$$, 'visitors cannot truncate');
+select pg_temp.expect_denied($$select is_brand_member(gen_random_uuid())$$, 'visitors cannot call the access helpers');
+
+-- A table made from now on is closed until its migration says otherwise.
+reset role;
+create table public.smoke_new_table (id bigint generated always as identity primary key, n int);
+create view public.smoke_new_view with (security_invoker = true) as select * from public.smoke_new_table;
+create function public.smoke_new_function() returns int language sql as 'select 1';
+select pg_temp.check((select count(*) from actual_grants where rel like 'smoke_new_%') = 0, 'a new table, view and sequence start closed');
+revoke all on function public.smoke_new_function() from public;
+select pg_temp.check(not has_function_privilege('anon', 'public.smoke_new_function()', 'execute')
+  and not has_function_privilege('authenticated', 'public.smoke_new_function()', 'execute'), 'revoking a new function from public is enough to close it');
+select pg_temp.as_service();
+insert into smoke_new_table (n) values (1);
+select pg_temp.check((select count(*) from smoke_new_view) = 1, 'the worker''s own defaults are untouched');
+reset role;
+drop function public.smoke_new_function();
+drop view public.smoke_new_view;
+drop table public.smoke_new_table;
 
 -- Platform plumbing.
 reset role;

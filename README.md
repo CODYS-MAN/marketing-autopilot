@@ -136,7 +136,7 @@ pnpm --filter web lint
 
 The tests that make a real video need ffmpeg (`brew install ffmpeg`, or `FFMPEG_PATH`) and are skipped without it.
 
-Database smoke test (on an empty local database): checks covering RLS, the status guard, publish-job triggers, Vault token access and `claim_job`. It runs as the real `authenticated` and `service_role` roles in one transaction that is rolled back:
+Database smoke test (on an empty local database): checks covering RLS, the status guard, publish-job triggers, Vault token access and `claim_job`. It runs as the real `anon`, `authenticated` and `service_role` roles in one transaction that is rolled back. It first opens up every permission, as the live project once did, and then checks that the migrations close them again; a new table or grant must be added to its list of expected permissions:
 
 ```bash
 docker exec -i supabase_db_marketing-autopilot psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/smoke.sql
