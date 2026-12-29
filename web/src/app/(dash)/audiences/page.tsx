@@ -63,6 +63,7 @@ export default async function AudiencesPage() {
     .eq("topic_source", "audiences")
     .order("created_at")
     .returns<Pick<Playbook, "id" | "name" | "active" | "candidates_per_run" | "topic_scope" | "audience_id" | "pain_point_id">[]>();
+  const { count: suggested } = await supabase.from("research_suggestions").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("status", "new");
   const sets = await recentSets(supabase, (points ?? []).map((p) => p.id));
   const busy = sets.some((b) => b.status === "generating" || b.variants.some((v) => v.status === "draft"));
 
@@ -78,7 +79,12 @@ export default async function AudiencesPage() {
     <div className="space-y-4">
       {busy && <AutoRefresh ms={5000} />}
       <div>
-        <h1 className="text-lg font-semibold">Audiences</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-lg font-semibold">Audiences</h1>
+          <Link href="/audiences/research" className="btn">
+            Find pain points in reviews{suggested ? ` (${suggested} waiting)` : ""}
+          </Link>
+        </div>
         <p className="text-sm text-zinc-500">
           Who you talk to and what bothers them. A playbook whose topics come from audiences writes a set of candidate carousels
           per run for each active pain point it covers: all of them, one audience&apos;s, or a single one, as chosen in the

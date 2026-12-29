@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { randomBytes } from "node:crypto";
-import type { JobPayloads } from "@ma/core";
+import { AppStore, type JobPayloads } from "@ma/core";
 import { type AdsDeps, handleAdsFindCompetitors, handleAdsLookUpCompetitor, handleAdsSummarize, handleAdsSyncAll, handleAdsSyncLibrary, markAdsJobFailed } from "./ads/handlers";
 import { MetaAdLibrary } from "./ads/meta-library";
 import { sampleAdLibrary } from "./ads/sample";
@@ -20,6 +20,7 @@ import { handlePublishVariant } from "./publishing";
 import { handleMakeReel, markReelFailed, type ReelDeps } from "./reels";
 import { FfmpegReelMaker } from "./render/reel";
 import { ChromeSlideRenderer } from "./render/renderer";
+import { handleResearchPainPoints, markResearchJobFailed, type ResearchDeps } from "./research/handlers";
 import { handleSyncAccountStats, handleSyncPostStats } from "./stats";
 import { handleRefreshIgTokens } from "./tokens";
 import { httpTikTokApi } from "./tiktok/api";
@@ -76,6 +77,7 @@ const adsDeps: AdsDeps = {
   library: (token) => new MetaAdLibrary({ token, version: env.IG_GRAPH_VERSION }),
   sample: env.ADS_SAMPLE_DATA === "1" ? sampleAdLibrary() : null,
 };
+const researchDeps: ResearchDeps = { db, claude: playbookDeps.claude, model: env.CLAUDE_MASTER_MODEL, store: new AppStore() };
 function getWriter(): Copywriter {
   writer ??= new Copywriter(anthropicStructuredCall(claudeClient()), {
     master: env.CLAUDE_MASTER_MODEL,
@@ -115,6 +117,7 @@ await runLanes(db, {
     await markMusicChangeFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markAdsJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markResearchJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
     generate_captions: (job) =>
@@ -170,6 +173,7 @@ await runLanes(db, {
       log.info("ad library refresh", await handleAdsSyncAll(adsDeps));
     },
     ads_summarize: (job) => handleAdsSummarize(adsDeps, job.payload as JobPayloads["ads_summarize"]),
+    research_pain_points: (job) => handleResearchPainPoints(researchDeps, job.payload as JobPayloads["research_pain_points"]),
     refresh_tiktok_tokens: async () => {
       if (!tiktokApi) return;
       log.info("TikTok tokens checked", await handleRefreshTikTokTokens(db, tiktokApi));

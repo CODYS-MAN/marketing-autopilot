@@ -219,7 +219,8 @@ export type JobType =
   | "ads_look_up_competitor"
   | "ads_sync_library"
   | "ads_sync_all"
-  | "ads_summarize";
+  | "ads_summarize"
+  | "research_pain_points";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -267,6 +268,8 @@ export interface JobPayloads {
   ads_sync_all: Record<string, never>;
   /** Describes what a competitor's ads have in common. */
   ads_summarize: { brand_id: string; competitor_id: string };
+  /** Reads App Store reviews of similar apps and suggests pain points. */
+  research_pain_points: { brand_id: string };
 }
 
 export interface Job<T extends JobType = JobType> {

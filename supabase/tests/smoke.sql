@@ -363,6 +363,32 @@ delete from ads_connections;
 reset role;
 select pg_temp.check((select count(*) from ads_connections) = 0 and (select count(*) from vault.secrets where name like 'ads_token_%') = 0, 'an owner can disconnect, which deletes the token');
 
+-- Research: suggestions are the worker's; members accept or turn them down.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into research_settings (brand_id, running) select v, true from ids where k = 'brand'
+  on conflict (brand_id) do update set brand_id = excluded.brand_id, running = excluded.running;
+insert into research_apps (brand_id, app_id, name, developer, url) select v, '546473125', 'Quizlet', 'Quizlet Inc', 'https://apps.apple.com/us/app/id546473125' from ids where k = 'brand';
+select pg_temp.expect_error($$insert into research_apps (brand_id, app_id, name, url) select v, '546473126', 'x', 'javascript:alert(1)' from ids where k = 'brand'$$, 'an app link must be an App Store address');
+insert into jobs (type, payload) select 'research_pain_points', jsonb_build_object('brand_id', v) from ids where k = 'brand';
+select pg_temp.expect_error($$insert into jobs (type, payload) values ('research_pain_points', '{}')$$, 'a research job must name a brand');
+insert into audiences (brand_id, name) select v, 'Researched' from ids where k = 'brand';
+insert into ids select 'research_audience', id from audiences where name = 'Researched';
+select pg_temp.as_service();
+insert into research_suggestions (brand_id, audience_id, pain) select b.v, a.v, 'I lose an hour to TikTok' from ids b, ids a where b.k = 'brand' and a.k = 'research_audience';
+insert into ids select 'suggestion', id from research_suggestions;
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from research_suggestions) + (select count(*) from research_apps) + (select count(*) from research_settings) = 0, 'non-members see nothing of the research');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'research_pain_points', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot start research');
+select pg_temp.check(not accept_research_suggestion((select v from ids where k = 'suggestion'), (select v from ids where k = 'research_audience'), 'x'), 'non-members cannot accept a suggestion');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.expect_error($$select accept_research_suggestion((select v from ids where k = 'suggestion'), gen_random_uuid(), 'x')$$, 'a suggestion needs an audience of the same brand');
+select pg_temp.check((select status from research_suggestions) = 'new', 'a refused accept leaves the suggestion open');
+select pg_temp.check(accept_research_suggestion((select v from ids where k = 'suggestion'), (select v from ids where k = 'research_audience'), ' I lose an hour '), 'a member accepts a suggestion');
+select pg_temp.check(not accept_research_suggestion((select v from ids where k = 'suggestion'), (select v from ids where k = 'research_audience'), 'again'), 'accepting twice does nothing');
+select pg_temp.check((select array_agg(description) from pain_points where audience_id = (select v from ids where k = 'research_audience')) = '{I lose an hour}', 'the accepted suggestion is one pain point');
+delete from audiences where name = 'Researched';
+select pg_temp.check((select audience_id is null and brand_id is not null from research_suggestions), 'deleting an audience keeps the suggestion');
+
 -- ---------------------------------------------------------------------------
 -- Permissions, starting from the broad live ones (see the top of this file)
 -- ---------------------------------------------------------------------------
@@ -421,6 +447,11 @@ insert into expected_grants values
   ('music_tracks', 'DELETE,INSERT,SELECT,UPDATE'), ('pain_points', 'DELETE,INSERT,SELECT,UPDATE'),
   ('playbooks', 'DELETE,INSERT,SELECT,UPDATE'),
   ('post_stats', 'SELECT'), ('post_stats_latest', 'SELECT'),
+  ('research_apps', 'SELECT'), ('research_apps.app_id', 'INSERT'), ('research_apps.brand_id', 'INSERT'),
+  ('research_apps.developer', 'INSERT'), ('research_apps.name', 'INSERT'), ('research_apps.status', 'UPDATE'),
+  ('research_apps.url', 'INSERT'),
+  ('research_settings', 'SELECT'), ('research_settings.brand_id', 'INSERT,UPDATE'), ('research_settings.running', 'INSERT,UPDATE'),
+  ('research_suggestions', 'SELECT'), ('research_suggestions.status', 'UPDATE'),
   ('ugc_creators', 'DELETE,INSERT,SELECT,UPDATE'), ('ugc_messages', 'SELECT'),
   ('ugc_settings', 'SELECT'), ('ugc_settings.brand_id', 'INSERT,UPDATE'), ('ugc_settings.brief', 'INSERT,UPDATE'),
   ('ugc_settings.daily_limit', 'INSERT,UPDATE'), ('ugc_settings.from_email', 'INSERT,UPDATE'),
@@ -495,6 +526,8 @@ select pg_temp.expect_denied($$insert into ugc_settings (brand_id, mailbox_statu
 select pg_temp.expect_denied($$update blog_settings set last_run_on = current_date$$, 'members cannot change when the blog last ran');
 select pg_temp.expect_denied($$update ads_settings set last_error = 'x'$$, 'members cannot change the ads worker''s error');
 select pg_temp.expect_denied($$update ads_library_ads set reach_eu = 5$$, 'members cannot change an ad''s reach');
+select pg_temp.expect_denied($$update research_suggestions set pain = 'x'$$, 'members cannot rewrite what research found');
+select pg_temp.expect_denied($$update research_settings set last_error = null$$, 'members cannot change the research worker''s error');
 select pg_temp.expect_denied($$select token_secret_id from ads_connections$$, 'members cannot see where an ads token is');
 select pg_temp.expect_denied($$insert into ads_connections (brand_id, kind) select v, 'meta_ad_library' from ids where k = 'brand'$$, 'members cannot create ads connections');
 select pg_temp.expect_denied($$update ads_connections set status = 'connected'$$, 'members cannot change ads connections');

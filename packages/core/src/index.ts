@@ -16,3 +16,4 @@ export * from "./score";
 export * from "./progress";
 export * from "./retention";
 export * from "./ads";
+export * from "./research";
