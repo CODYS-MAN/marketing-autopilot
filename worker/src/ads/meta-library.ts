@@ -18,6 +18,14 @@ const PAGE_SIZE = 100;
 /** Per status (running, past). Keeps one large advertiser from using up the day's calls. */
 const MAX_PAGES = 10;
 const PAGES_PER_CALL = 10;
+/**
+ * Every place the library covers for ordinary ads: the EU, the UK and Brazil. Named one by one, because
+ * the API answers "ALL" with an empty list and no error (tried on 2026-12-29).
+ */
+export const REACHED_COUNTRIES = [
+  "AT", "BE", "BG", "BR", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GR", "HR",
+  "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
+];
 
 const AD_FIELDS = [
   "id",
@@ -91,7 +99,8 @@ export function toLibraryAd(a: ArchivedAd, active: boolean, format: AdFormat | n
     stops_on: day(a.ad_delivery_stop_time),
     active,
     reach_eu: byLocation.get("EU") ?? num(a.eu_total_reach),
-    reach_uk: byLocation.get("UK") ?? null,
+    // The docs say "UK"; the API answers "GB".
+    reach_uk: byLocation.get("GB") ?? byLocation.get("UK") ?? null,
     reach_br: byLocation.get("BR") ?? num(a.br_total_reach),
     reach_by_country: countries,
     targeting: {
@@ -130,7 +139,7 @@ export class MetaAdLibrary implements AdLibraryProvider {
 
   private async page(params: Record<string, string>, after: string | null): Promise<{ data: ArchivedAd[]; after: string | null }> {
     const url = new URL(`https://graph.facebook.com/${this.o.version}/ads_archive`);
-    for (const [k, v] of Object.entries({ ad_type: "ALL", ad_reached_countries: '["ALL"]', ...params, ...(after ? { after } : {}) })) url.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({ ad_type: "ALL", ad_reached_countries: JSON.stringify(REACHED_COUNTRIES), ...params, ...(after ? { after } : {}) })) url.searchParams.set(k, v);
     url.searchParams.set("access_token", this.o.token);
     let res: Response;
     let body: { data?: ArchivedAd[]; paging?: { cursors?: { after?: string }; next?: string }; error?: GraphError };

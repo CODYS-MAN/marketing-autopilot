@@ -13,6 +13,9 @@ export const normalName = (s: string) =>
     .replace(/\s+(inc|llc|ltd|limited|gmbh|corp|co|app)$/, "")
     .replace(/\s+/g, "");
 
+/** App Store names carry a tagline: "Opal: Screen Time Control (Opal OS)" is "Opal". */
+export const shortName = (s: string) => s.split(/\s*[:(|・]\s*|\s+[-–—]\s+/)[0]!.trim() || s.trim();
+
 const sameSite = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
 export type PageMatch =
@@ -28,13 +31,13 @@ const MAX_CHOICES = 6;
  * Page after a brand. Everything else is for a person to decide.
  */
 export function pickPage(found: AdvertiserCandidate[], who: { name: string; website: string | null }): PageMatch {
-  const wanted = normalName(who.name);
-  if (!wanted) return { kind: "none" };
+  const wanted = [...new Set([normalName(who.name), normalName(shortName(who.name))])].filter(Boolean);
+  if (wanted.length === 0) return { kind: "none" };
   const site = who.website;
   const scored = found
     .map((page) => {
       const name = normalName(page.name);
-      return { page, same: name === wanted, near: name.includes(wanted) || (name.length >= 4 && wanted.includes(name)), site: !!site && page.domains.some((d) => sameSite(d, site)) };
+      return { page, same: wanted.includes(name), near: wanted.some((w) => name.includes(w) || (name.length >= 4 && w.includes(name))), site: !!site && page.domains.some((d) => sameSite(d, site)) };
     })
     .filter((s) => s.same || s.near || s.site)
     .sort((a, b) => Number(b.same) + Number(b.site) - Number(a.same) - Number(a.site) || b.page.ads - a.page.ads);

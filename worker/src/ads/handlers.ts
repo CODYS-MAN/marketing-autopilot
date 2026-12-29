@@ -21,6 +21,7 @@ import {
   patternsOf,
   pickPage,
   type ProviderResult,
+  shortName,
   SUGGESTIONS_AT_ONCE,
   SUMMARY_ADS,
   SUMMARY_MIN_ADS,
@@ -212,7 +213,7 @@ export async function handleAdsLookUpCompetitor(deps: AdsDeps, job: CompetitorJo
     if (lib && "provider" in lib) {
       const website = confirmed("website")[0]?.external_id ?? null;
       const lists = [];
-      for (const terms of [competitor.name, website].filter((t): t is string => !!t)) {
+      for (const terms of new Set([competitor.name, shortName(competitor.name), website].filter((t): t is string => !!t))) {
         const r = await ask(deps, lib, (p) => p.findAdvertisers(terms));
         if (r.ok) lists.push(r.data);
         else if (r.reason === "rate_limited") wait = r.retryAt;

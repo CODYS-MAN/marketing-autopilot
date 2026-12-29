@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MetaAdLibrary, RATE_LIMIT_WAIT_MS, toLibraryAd } from "./meta-library";
+import { MetaAdLibrary, RATE_LIMIT_WAIT_MS, REACHED_COUNTRIES, toLibraryAd } from "./meta-library";
 
 const TOKEN = "EAAsecret";
 type Reply = { status?: number; body: unknown } | Error;
@@ -44,6 +44,8 @@ describe("Meta Ad Library", () => {
     );
     expect(ad).toMatchObject({ bodies: ["Hi"], started_on: "2026-11-02", stops_on: null, reach_eu: 30, reach_uk: 12, reach_br: null, reach_by_country: { DE: 12, GB: 12 }, placements: ["facebook", "instagram"] });
     expect(ad.targeting.payers).toEqual([{ payer: "New", beneficiary: "New" }]);
+    // What the API really answers for the UK.
+    expect(toLibraryAd({ id: "3", total_reach_by_location: [{ key: "GB", value: 456 }] }, true)).toMatchObject({ reach_uk: 456, reach_eu: null });
     // Nothing known stays unknown, not zero.
     expect(toLibraryAd({ id: "2" }, false)).toMatchObject({ reach_eu: null, reach_uk: null, started_on: null, format: null, active: false });
   });
@@ -60,6 +62,15 @@ describe("Meta Ad Library", () => {
     expect(r.ok && r.data.ads.map((a) => [a.external_id, a.active, a.format])).toEqual([["3", false, null], ["1", true, "video"], ["2", true, null]]);
     expect(calls[0]!.get("search_page_ids")).toBe("[123456789012345678,5]");
     expect(calls.every((c) => !(c.get("fields") ?? "").includes("snapshot"))).toBe(true);
+  });
+
+  it("names the countries, because Meta answers ALL with nothing", async () => {
+    const { lib, calls } = library(() => none);
+    await lib.findAdvertisers("Quizlet");
+    await lib.listAds(["1"]);
+    expect(REACHED_COUNTRIES).toHaveLength(29);
+    expect(calls.length).toBeGreaterThan(1);
+    for (const c of calls) expect(JSON.parse(c.get("ad_reached_countries")!)).toEqual(REACHED_COUNTRIES);
   });
 
   it("stops at the cap and says so", async () => {

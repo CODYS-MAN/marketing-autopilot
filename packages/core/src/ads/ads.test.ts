@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  adCountries, daysRunning, facebookPageId, mergeAdvertisers, metaAdUrl, normalName, openChoices, parseCompetitorList, patternsOf, pickPage, tiktokLibraryCountries, tiktokLibraryUrl, totalReach, websiteHost,
+  adCountries, daysRunning, facebookPageId, mergeAdvertisers, metaAdUrl, normalName, openChoices, parseCompetitorList, patternsOf, pickPage, shortName, tiktokLibraryCountries, tiktokLibraryUrl, totalReach, websiteHost,
 } from "./index";
 
 describe("the pasted list", () => {
@@ -52,6 +52,12 @@ describe("matching a Facebook Page", () => {
     // The one whose ads link to the website comes before the one with more ads.
     expect(r.kind === "choose" && r.pages.map((p) => p.id)).toEqual(["1", "2"]);
     expect(pickPage([page("9", "Pizza Place")], who)).toEqual({ kind: "none" });
+  });
+  it("knows a brand by its short name when it was saved under its App Store name", () => {
+    const long = { name: "Opal: Screen Time Control (Opal OS)", website: "opal.so" };
+    expect(pickPage([page("1", "Opal・#1 Screen Time App")], long)).toMatchObject({ kind: "choose", pages: [{ id: "1" }] });
+    expect(pickPage([page("1", "Opal", ["opal.so"])], long).kind).toBe("match");
+    expect(["Forest - Focus Timer", "Quizlet", "one-sec", "Freedom | App Blocker", ": odd"].map(shortName)).toEqual(["Forest", "Quizlet", "one-sec", "Freedom", ": odd"]);
   });
   it("compares names without suffixes, accents and spaces, in any script", () => {
     expect(normalName("Café Zoé, Inc.")).toBe("cafezoe");
