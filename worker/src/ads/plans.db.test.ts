@@ -324,18 +324,21 @@ describe.skipIf(!url || !key)("ad plans on a local database", () => {
     expect(await plan()).toMatchObject({ analysed_at: first.analysed_at, analysis: { messages: [{ competitor: "Opal" }] } });
   });
 
-  it("reads the ads again for another audience, new competitors or openings, an old analysis, or when asked to", async () => {
+  it("reads the ads again for another country, new competitors or openings, an old analysis, or when asked to", async () => {
     deps.runsPerDay = 50;
     await suggest();
     await handleAdsPlanIdeas(deps, job());
-    const calls = async (audience: string, extra: { fresh?: boolean } = {}) => {
+    const calls = async (audience: string, extra: { fresh?: boolean } = {}, market = "US") => {
       asked = [];
       await suggest(audience);
+      check(await db.from("ad_plans").update({ market }).eq("id", planId).select("id"));
       await handleAdsPlanIdeas(deps, { ...job(), ...extra });
       return asked.length;
     };
     expect(await calls("Students")).toBe(1);
-    expect(await calls("Parents")).toBe(2);
+    // The ads are the same, whoever ours are for.
+    expect(await calls("Parents")).toBe(1);
+    expect(await calls("Students", {}, "GB")).toBe(2);
     expect(await calls("Students", { fresh: true })).toBe(2);
     check(await db.from("ads_competitors").insert({ brand_id: brandId, name: "Untap" }).select("id"));
     expect(await calls("Students")).toBe(2);

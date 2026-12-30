@@ -33,7 +33,7 @@ function SuggestAds({ brand, competitors, plans, audience }: { brand: { name: st
   const written = lists.find((p) => p.first_ad);
   // eslint-disable-next-line react-hooks/purity -- a server component: rendered once per request
   const since = new Date(Date.now() - REUSE_DAYS * 86_400_000).toISOString();
-  const read = last && plans.find((p) => p.market === last.market && p.audience === last.audience && p.analysed_at && p.analysed_at > since)?.analysed_at;
+  const read = last && plans.find((p) => p.market === last.market && p.analysed_at && p.analysed_at > since)?.analysed_at;
   return (
     <section className="card space-y-3">
       <div>

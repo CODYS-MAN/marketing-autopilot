@@ -4,6 +4,7 @@ import { AppStore, type JobPayloads } from "@ma/core";
 import { type AdsDeps, handleAdsFindCompetitors, handleAdsLookUpCompetitor, handleAdsSummarize, handleAdsSyncAll, handleAdsSyncLibrary, markAdsJobFailed } from "./ads/handlers";
 import { HttpMetaAds } from "./ads/meta-ads";
 import { MetaAdLibrary } from "./ads/meta-library";
+import { handleAdsSuggestAudiences, markAudiencesJobFailed } from "./ads/audiences";
 import { handleAdsDraftCheck, handleAdsDraftCreate, handleAdsPlanAnalysis, handleAdsPlanIdeas, handleAdsPlanScripts, markPlanJobFailed, type PlanDeps } from "./ads/plans";
 import { sampleAdLibrary } from "./ads/sample";
 import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
@@ -129,6 +130,7 @@ await runLanes(db, {
     await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markAdsJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markPlanJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markAudiencesJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markResearchJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
@@ -188,6 +190,7 @@ await runLanes(db, {
     ads_plan_analysis: (job) => handleAdsPlanAnalysis(planDeps, job.payload as JobPayloads["ads_plan_analysis"]),
     ads_plan_scripts: (job) => handleAdsPlanScripts(planDeps, job.payload as JobPayloads["ads_plan_scripts"]),
     ads_plan_ideas: (job) => handleAdsPlanIdeas(planDeps, job.payload as JobPayloads["ads_plan_ideas"]),
+    ads_suggest_audiences: (job) => handleAdsSuggestAudiences(planDeps, job.payload as JobPayloads["ads_suggest_audiences"]),
     ads_draft_check: (job) => handleAdsDraftCheck(planDeps, job.payload as JobPayloads["ads_draft_check"]),
     ads_draft_create: (job) => handleAdsDraftCreate(planDeps, job.payload as JobPayloads["ads_draft_create"]),
     research_pain_points: (job) => handleResearchPainPoints(researchDeps, job.payload as JobPayloads["research_pain_points"]),

@@ -1,4 +1,4 @@
-import type { AdFormat, AdPlatform } from "../ads/types";
+import type { AdFormat, AdPlatform, ReachByAge } from "../ads/types";
 
 /** Rows and JSON of the ad plans (supabase/migrations/20261230000001_ad_plans.sql). */
 
@@ -66,6 +66,8 @@ export interface AdMessage {
   /** Times it was started again after a break of more than 30 days. */
   relaunches: number;
   reach: number | null;
+  /** Who its ads reached. Missing in analyses from before 30 December 2026. */
+  people?: ReachByAge;
   countries: string[];
   formats: Partial<Record<AdFormat, number>>;
   cta: string;
@@ -217,4 +219,59 @@ export interface AdIdea {
   like: number | null;
   /** What a check found and Claude didn't fix. */
   issues: string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audiences (supabase/migrations/20261231000001_ads_audiences.sql)
+// ---------------------------------------------------------------------------------------------
+
+/** Whom a competitor's ads speak to, going by their words. */
+export interface SpeaksTo {
+  competitor_id: string;
+  competitor: string;
+  groups: { who: string; messages: number[] }[];
+}
+
+/** Like IDEA_BASIS, for people instead of ideas. */
+export const AUDIENCE_BASIS: Record<IdeaBasis, string> = {
+  same: "Competitors speak to them",
+  close: "Competitors speak to similar people",
+  gap: "No ad we read speaks to them",
+};
+
+export interface AudienceIdea {
+  n: number;
+  name: string;
+  who: string;
+  age_min: number;
+  /** 65 stands for 65 and older. */
+  age_max: number;
+  message: string;
+  why_us: string;
+  evidence: string;
+  basis: IdeaBasis;
+  signal: Confidence;
+  messages: number[];
+  /** Of the adults each competitor's ads reached, the share in these ages. */
+  reached: { competitor_id: string; competitor: string; share: number }[];
+  /** Name of the audience of ours it makes sharper. */
+  ours: string | null;
+  issues: string[];
+}
+
+export interface AudienceIdeas {
+  summary: string;
+  speaks_to: SpeaksTo[];
+  audiences: AudienceIdea[];
+  /** Only those somebody above points to. */
+  messages: AdMessage[];
+  read: { competitors: number; messages: number };
+}
+
+export interface AudienceIdeasRow {
+  brand_id: string;
+  running: boolean;
+  result: AudienceIdeas | null;
+  last_error: string | null;
+  written_at: string | null;
 }

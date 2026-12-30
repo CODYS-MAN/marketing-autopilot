@@ -19,7 +19,7 @@ const NOW = new Date("2026-12-26T10:00:00Z");
 const ok = <T>(data: T): ProviderResult<T> => ({ ok: true, data });
 const ad = (id: string, o: Partial<LibraryAd> = {}): LibraryAd => ({
   external_id: id, platform: "meta", page_id: "11111", page_name: "Opal", bodies: [`Ad ${id}`], link_titles: [], link_descriptions: [], link_captions: [], format: null,
-  placements: ["facebook"], languages: ["en"], started_on: "2026-12-01", stops_on: null, active: true, reach_eu: 10, reach_uk: null, reach_br: null, reach_by_country: { DE: 10 }, targeting: {}, ...o,
+  placements: ["facebook"], languages: ["en"], started_on: "2026-12-01", stops_on: null, active: true, reach_eu: 10, reach_uk: null, reach_br: null, reach_by_country: { DE: 10 }, reach_by_age: {}, targeting: {}, ...o,
 });
 
 describe.skipIf(!url || !key)("ads jobs on a local database", () => {

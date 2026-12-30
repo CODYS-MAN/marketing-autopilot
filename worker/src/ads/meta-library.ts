@@ -1,4 +1,4 @@
-import { type AdFormat, type AdLibraryProvider, type AdvertiserCandidate, isSharedHost, type LibraryAd, type ProviderResult, websiteHost } from "@ma/core";
+import { type AdFormat, addReach, type AdLibraryProvider, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, websiteHost } from "@ma/core";
 import { log } from "../log";
 
 /**
@@ -64,7 +64,7 @@ export interface ArchivedAd {
   eu_total_reach?: number;
   br_total_reach?: number;
   total_reach_by_location?: { key: string; value: number | string }[];
-  age_country_gender_reach_breakdown?: { country: string; age_gender_breakdowns?: { male?: number; female?: number; unknown?: number }[] }[];
+  age_country_gender_reach_breakdown?: { country: string; age_gender_breakdowns?: { age_range?: string; male?: number; female?: number; unknown?: number }[] }[];
   target_ages?: (string | number)[];
   target_gender?: string;
   target_locations?: { name: string; excluded?: boolean }[];
@@ -78,9 +78,14 @@ const num = (n: unknown): number | null => (n === undefined || n === null || n =
 export function toLibraryAd(a: ArchivedAd, active: boolean, format: AdFormat | null = null): LibraryAd {
   const byLocation = new Map((a.total_reach_by_location ?? []).map((l) => [l.key.toUpperCase(), num(l.value)]));
   const countries: Record<string, number> = {};
+  let ages: ReachByAge = {};
   for (const c of a.age_country_gender_reach_breakdown ?? []) {
     const reach = (c.age_gender_breakdowns ?? []).reduce((n, g) => n + (g.male ?? 0) + (g.female ?? 0) + (g.unknown ?? 0), 0);
     countries[c.country] = (countries[c.country] ?? 0) + reach;
+    for (const g of c.age_gender_breakdowns ?? []) {
+      // Meta also has a group "Unknown", which says nothing about anybody's age.
+      if (AGE_GROUPS.includes(g.age_range as AgeGroup)) ages = addReach(ages, { [g.age_range as AgeGroup]: { men: g.male ?? 0, women: g.female ?? 0, unknown: g.unknown ?? 0 } });
+    }
   }
   const payers = (a.beneficiary_payers ?? []).filter((p) => p.current !== false).map((p) => ({ payer: p.payer ?? "", beneficiary: p.beneficiary ?? "" }));
   return {
@@ -103,6 +108,7 @@ export function toLibraryAd(a: ArchivedAd, active: boolean, format: AdFormat | n
     reach_uk: byLocation.get("GB") ?? byLocation.get("UK") ?? null,
     reach_br: byLocation.get("BR") ?? num(a.br_total_reach),
     reach_by_country: countries,
+    reach_by_age: ages,
     targeting: {
       ...(a.target_ages?.length ? { ages: a.target_ages.map(String) } : {}),
       ...(a.target_gender ? { gender: a.target_gender } : {}),

@@ -14,6 +14,9 @@ const TEXTS = [
 const idOf = (s: string) => String(100_000_000 + [...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 899_999_999, 7));
 const daysAgo = (n: number, now: Date) => new Date(now.getTime() - n * 86_400_000).toISOString().slice(0, 10);
 
+const sampleAges = (n: number): LibraryAd["reach_by_age"] =>
+  n ? { "18-24": { men: Math.round(n * 0.2), women: Math.round(n * 0.35), unknown: 0 }, "25-34": { men: Math.round(n * 0.12), women: Math.round(n * 0.18), unknown: 0 }, "35-44": { men: Math.round(n * 0.07), women: Math.round(n * 0.08), unknown: 0 } } : {};
+
 export function sampleAdLibrary(now: () => Date = () => new Date()): AdLibraryProvider {
   return {
     id: "sample",
@@ -53,6 +56,7 @@ export function sampleAdLibrary(now: () => Date = () => new Date()): AdLibraryPr
               reach_uk: uk,
               reach_br: null,
               reach_by_country: reach,
+              reach_by_age: sampleAges(eu + (uk ?? 0)),
               targeting: { ages: ["18", "65+"], gender: "All" },
             };
           }),

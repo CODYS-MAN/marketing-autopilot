@@ -17,7 +17,7 @@ const PER_KIND = 2;
 /** The strongest few say more than a long list. */
 const MAX_MESSAGES = 3;
 /** Strong ads of a rival say little about an idea that rival doesn't use. */
-const MOST: Record<IdeaBasis, Confidence> = { same: "high", close: "medium", gap: "low" };
+export const BASIS_CAP: Record<IdeaBasis, Confidence> = { same: "high", close: "medium", gap: "low" };
 /** An analysis this young is used again: competitors' ads don't change overnight. */
 export const REUSE_DAYS = 7;
 
@@ -168,7 +168,7 @@ export function checkedIdeas(answer: AdIdeasAnswer, c: IdeasContext, existing: A
         why_us: allowed(x.why_us) ? x.why_us : "",
         evidence: allowed(x.evidence) ? x.evidence : "",
         basis,
-        signal: lower(MOST[basis], confidenceCap(messages.map((n) => c.analysis.messages[n - 1]!))),
+        signal: lower(BASIS_CAP[basis], confidenceCap(messages.map((n) => c.analysis.messages[n - 1]!))),
         messages,
         seconds: x.seconds,
         scenes: x.scenes,

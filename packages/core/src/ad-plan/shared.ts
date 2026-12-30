@@ -17,6 +17,7 @@ export const JUDGE_RULES = `- What they spend and what their ads bring in is not
 - Judge by signals: an ad that ran for a long time, many ads with the same message, a message brought back after a break, and views of organic videos. A signal is a hint, not proof: say "suggests", not "proves".
 - A message that stopped quickly is a hint too. "So far" means that the ad is still running: never say that it stopped or that it runs short.
 - Reach mostly follows the money behind an ad. Never treat it as proof that people liked an ad, and don't compare companies by it.
+- The ages and gender next to a reach are the people Meta showed the ad to. Meta's system picks most of them by who reacts, so this is a hint who responds, not proof who buys and not always whom the company wanted.
 - The library names countries only in the EU, the UK and Brazil. An ad may have run elsewhere too, so never say that it didn't.
 - Where only part of a company's ads could be read, its older ads are missing. Don't conclude anything from their absence.
 - We read only a part of all ads. If something is missing there, write "in the ads we read", never that nobody does it. Never call an idea proven or a winner.`;

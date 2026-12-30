@@ -96,12 +96,21 @@ The **Ads** page collects competitors and the ads they show, and turns them into
 
 **Suggest ads**, the button at the top of the Ads page, is the short way (`ad_plans.kind = 'ads'`, job `ads_plan_ideas`). It needs only a country and an audience, and takes both from the last plan.
 
-1. It reads the competitors as in step 1, but asks for no campaigns. An analysis for the same country and audience is used again for 7 days, unless competitors, ads or video openings were added by hand since.
+1. It reads the competitors as in step 1, but asks for no campaigns. An analysis for the same country is used again for 7 days, whoever the ads are for, unless competitors, ads or video openings were added by hand since.
 2. Claude writes six ads, the best fit first: each one script, with prompts for a video tool or a brief for a creator. It also gets the active pain points of the Audiences page and the ads suggested before. The checks are those of the scripts, and code counts how strong the signals behind each ad are. An idea says whether competitors use it, use something close, or don't use it at all: the further away, the lower its signals can be, so strong ads of a rival never vouch for an idea that rival doesn't use.
 3. **More like this** adds three variations of one ad to the end of the list.
 4. A person ticks up to six ads and enters the budget. They share one ad set, so a small budget isn't split. From there it goes on with steps 4 to 6.
 
-Every workspace shares one Claude key, so `ADS_PLAN_RUNS_PER_DAY` limits the runs of each.
+### Audiences of ads
+
+**Ads → Audiences** answers two questions. The code is in `packages/core/src/ads/audience.ts` (counting) and `packages/core/src/ad-plan/audiences.ts` (Claude).
+
+1. **Who competitors target.** The Meta Ad Library gives the ages, gender and places a company chose, and the people its ads reached by age and gender (EU, UK and Brazil only). Each refresh saves them with the ad (`ads_library_ads.targeting` and `reach_by_age`), and two views add them up per competitor. Most companies leave their choice wide, so whom the ads reached says more. Interests, customer lists and results aren't public.
+2. **Suggest audiences** (`ads_suggest_audiences`): Claude reads the words of the ads, says whom each competitor speaks to, and suggests three or four audiences for our own ads. No web search. Only adults, never chosen by gender or anything private. Code checks that every reading points to an ad of that competitor, caps the strength as for suggested ads, and counts which share of the adults each competitor reached is in the suggested ages. One list per workspace in `ads_audience_ideas`; a new one replaces it.
+
+**Suggest ads for them** starts a list of ads with that audience and its ages. **Add to your audiences** copies it to the Audiences page, where posts take their topics from.
+
+Every workspace shares one Claude key, so `ADS_PLAN_RUNS_PER_DAY` limits the runs of each, audiences included.
 
 Setup: [docs/SETUP.md](docs/SETUP.md) → 9.
 

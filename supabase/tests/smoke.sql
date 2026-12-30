@@ -408,11 +408,17 @@ insert into jobs (type, payload) select 'ads_plan_ideas', jsonb_build_object('br
 update ad_plans set picked = '{1,2}', daily_budget = 20, currency = 'USD', days = 5 where kind = 'ads';
 select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_list'), '2027-01-04'), 'no draft of ads that nobody has written');
 select pg_temp.expect_error($$update ad_plans set picked = '{}' where kind = 'ads'$$, 'a campaign needs at least one ad');
+insert into ads_audience_ideas (brand_id, running) select v, true from ids where k = 'brand'
+  on conflict (brand_id) do update set brand_id = excluded.brand_id, running = excluded.running;
+insert into jobs (type, payload) select 'ads_suggest_audiences', jsonb_build_object('brand_id', v) from ids where k = 'brand';
+select pg_temp.check((select count(*) from ads_audience_ideas) = 1, 'a member can ask for audiences');
 select pg_temp.as_service();
 update ad_plans set scripts = '{}', running = null;
 select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
 select pg_temp.check((select count(*) from ad_plans) + (select count(*) from ad_drafts) + (select count(*) from ad_draft_objects) = 0, 'non-members see nothing of the ad plans');
 select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_plan_analysis', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot start an analysis');
+select pg_temp.check((select count(*) from ads_audience_ideas) + (select count(*) from ads_competitor_reach) + (select count(*) from ads_competitor_targeting) = 0, 'non-members see nothing of the audiences');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_suggest_audiences', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot ask for audiences');
 select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'non-members cannot check a draft');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 select pg_temp.check(check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'a member starts the check');
@@ -496,7 +502,8 @@ insert into expected_grants values
   ('ad_plans.daily_budget', 'INSERT,UPDATE'), ('ad_plans.days', 'INSERT,UPDATE'), ('ad_plans.earlier_results', 'INSERT,UPDATE'),
   ('ad_plans.kind', 'INSERT'), ('ad_plans.last_error', 'UPDATE'), ('ad_plans.market', 'INSERT,UPDATE'), ('ad_plans.notes', 'INSERT,UPDATE'),
   ('ad_plans.picked', 'UPDATE'), ('ad_plans.running', 'INSERT,UPDATE'),
-  ('ads_competitor_counts', 'SELECT'), ('ads_competitor_countries', 'SELECT'),
+  ('ads_competitor_counts', 'SELECT'), ('ads_competitor_countries', 'SELECT'), ('ads_competitor_reach', 'SELECT'), ('ads_competitor_targeting', 'SELECT'),
+  ('ads_audience_ideas', 'SELECT'), ('ads_audience_ideas.brand_id', 'INSERT,UPDATE'), ('ads_audience_ideas.running', 'INSERT,UPDATE'),
   ('ads_competitor_identities', 'DELETE,INSERT,SELECT,UPDATE'), ('ads_competitor_summaries', 'SELECT'),
   ('ads_competitors', 'DELETE,INSERT,SELECT,UPDATE'),
   ('ads_connections', 'DELETE'), ('ads_connections.brand_id', 'SELECT'), ('ads_connections.created_at', 'SELECT'),
@@ -604,6 +611,8 @@ select pg_temp.expect_denied($$update ads_settings set last_error = 'x'$$, 'memb
 select pg_temp.expect_denied($$update ads_library_ads set reach_eu = 5$$, 'members cannot change an ad''s reach');
 select pg_temp.expect_denied($$update ad_plans set analysis = '{}'$$, 'members cannot rewrite an analysis');
 select pg_temp.expect_denied($$update ad_plans set ideas = '[]'$$, 'members cannot rewrite the suggested ads');
+select pg_temp.expect_denied($$update ads_audience_ideas set result = '{}'$$, 'members cannot rewrite suggested audiences');
+select pg_temp.expect_denied($$update ads_library_ads set reach_by_age = '{}'$$, 'members cannot change whom an ad reached');
 select pg_temp.expect_denied($$update ad_drafts set status = 'ready'$$, 'members cannot unblock a draft');
 select pg_temp.expect_denied($$delete from ad_draft_objects$$, 'members cannot delete what was sent to Meta');
 select pg_temp.expect_denied($$select * from ad_plan_runs$$, 'members cannot see or reset the run limit');

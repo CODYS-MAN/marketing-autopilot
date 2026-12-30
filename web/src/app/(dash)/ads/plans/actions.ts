@@ -162,12 +162,15 @@ export async function chooseCampaign(_prev: ActionResult, form: FormData): Promi
 // "Suggest ads": a list of single ads
 // ---------------------------------------------------------------------------------------------
 
-/** One click: country and audience come from the last plan, everything else is asked for once ads are picked. */
+const Ages = Fields.pick({ age_min: true, age_max: true }).refine((v) => v.age_min <= v.age_max, AGES);
+
+/** One click: country and audience come from the last plan, everything else is asked for once ads are picked. A suggested audience brings its ages. */
 export async function suggestAds(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   let id: string;
   try {
     const ctx = await requireBrand();
     const v = Fields.pick({ market: true, audience: true }).parse({ market: form.get("market") ?? "", audience: form.get("audience") ?? "" });
+    const ages = form.has("age_min") ? Ages.parse({ age_min: form.get("age_min"), age_max: form.get("age_max") }) : null;
     await needBasics(ctx);
     const [last, busy] = await Promise.all([
       ctx.supabase.from("ad_plans").select("age_min, age_max").eq("brand_id", ctx.brand.id).order("created_at", { ascending: false }).limit(1).returns<Pick<AdPlan, "age_min" | "age_max">[]>(),
@@ -176,7 +179,7 @@ export async function suggestAds(_prev: ActionResult, form: FormData): Promise<A
     fail(last.error ?? busy.error);
     if (busy.data?.length) id = busy.data[0]!.id;
     else {
-      const { data, error } = await ctx.supabase.from("ad_plans").insert({ ...v, ...last.data?.[0], kind: "ads", brand_id: ctx.brand.id, running: "ideas" }).select("id").single<{ id: string }>();
+      const { data, error } = await ctx.supabase.from("ad_plans").insert({ ...v, ...(ages ?? last.data?.[0]), kind: "ads", brand_id: ctx.brand.id, running: "ideas" }).select("id").single<{ id: string }>();
       fail(error);
       id = data!.id;
       await audit(ctx, "ads_suggested", id);

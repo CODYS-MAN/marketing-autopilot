@@ -1,5 +1,5 @@
 import {
-  AD_FORMATS, type AdFormat, type AdPattern, adCountries, type AdsCompetitor, type AdsCounts, type AdsIdentity, type AdsSummary, type AdsSync, daysRunning,
+  AD_FORMATS, type AdFormat, type AdPattern, adCountries, type AdsCompetitor, type AdsCounts, type AdsIdentity, type AdsSummary, type AdsSync, competitorAudiences, type CompetitorReachRow, type CompetitorTargetingRow, daysRunning,
   IDENTITY_KINDS, type IdentityKind, type LibraryAdRow, metaAdUrl, metaPageAdsUrl, openChoices, PLACEMENTS, tiktokLibraryCountries, tiktokLibraryUrl, totalReach,
 } from "@ma/core";
 import Link from "next/link";
@@ -13,6 +13,7 @@ import { chooseIdentity, deleteAd, lookUpAgain, removeCompetitor, removeIdentity
 import { AdDetailsForm, AddAdForm, IdentityForm, RefreshAdsButton } from "../forms";
 import { ago, country, day, num, time } from "../format";
 import { ConnectionNotice, loadConnection } from "../notices";
+import { ReachNotes, ReachTable } from "../reach";
 
 const PAGE_SIZE = 24;
 const STATUSES = [{ key: "all", label: "All" }, { key: "running", label: "Running" }, { key: "past", label: "Past" }] as const;
@@ -43,7 +44,7 @@ export default async function CompetitorPage({ params, searchParams }: PageProps
   if (q.country) ads = ads.not(`reach_by_country->${q.country}`, "is", null);
   if (q.sort === "longest") ads = ads.order("active", { ascending: false });
   const from = (Number(q.page) - 1) * PAGE_SIZE;
-  const [identities, list, counts, countries, sync, summary, jobs, connection] = await Promise.all([
+  const [identities, list, counts, countries, sync, summary, jobs, connection, targeting, reach] = await Promise.all([
     supabase.from("ads_competitor_identities").select("*").eq("competitor_id", id).order("created_at").returns<AdsIdentity[]>(),
     ads.order("started_on", { ascending: q.sort === "longest", nullsFirst: false }).order("id").range(from, from + PAGE_SIZE - 1).returns<LibraryAdRow[]>(),
     supabase.from("ads_competitor_counts").select("*").eq("competitor_id", id).maybeSingle<AdsCounts>(),
@@ -52,9 +53,11 @@ export default async function CompetitorPage({ params, searchParams }: PageProps
     supabase.from("ads_competitor_summaries").select("*").eq("competitor_id", id).maybeSingle<AdsSummary>(),
     supabase.from("jobs").select("type, run_at").in("type", ["ads_sync_library", "ads_summarize"]).eq("payload->>competitor_id", id).in("status", ["queued", "running"]).returns<{ type: string; run_at: string }[]>(),
     loadConnection(ctx),
+    supabase.from("ads_competitor_targeting").select("*").eq("competitor_id", id).returns<CompetitorTargetingRow[]>(),
+    supabase.from("ads_competitor_reach").select("*").eq("competitor_id", id).returns<CompetitorReachRow[]>(),
   ]);
   // A page number past the end is an empty list, not an error.
-  const error = identities.error ?? (list.error?.code === "PGRST103" ? null : list.error) ?? counts.error ?? countries.error ?? sync.error;
+  const error = identities.error ?? (list.error?.code === "PGRST103" ? null : list.error) ?? counts.error ?? countries.error ?? sync.error ?? targeting.error ?? reach.error;
   if (error) throw new Error(error.message);
 
   const ids = identities.data ?? [];
@@ -62,6 +65,7 @@ export default async function CompetitorPage({ params, searchParams }: PageProps
   const tiktok = ids.find((i) => i.kind === "tiktok_advertiser" && i.status === "confirmed")?.external_id ?? c.name;
   const rows = list.data ?? [];
   const n = counts.data;
+  const people = competitorAudiences([c], targeting.data ?? [], reach.data ?? []).filter((x) => x.reached || x.ages.length > 0);
   // eslint-disable-next-line react-hooks/purity -- a server component: rendered once per request
   const now = Date.now();
   const active = (jobs.data ?? []).filter((j) => new Date(j.run_at).getTime() <= now + 5000);
@@ -137,6 +141,17 @@ export default async function CompetitorPage({ params, searchParams }: PageProps
           <p className="help">
             {summary.data?.written_at ? `Written by Claude from ${summary.data.ads_read} ad${summary.data.ads_read === 1 ? "" : "s"}. ` : ""}An ad that runs for a long time is a hint that it works, not proof.
           </p>
+        </section>
+      )}
+
+      {people.length > 0 && (
+        <section className="card space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-semibold">Who the ads are for</h3>
+            <Link href="/ads/audiences" className="text-sm underline">Compare all competitors</Link>
+          </div>
+          <ReachTable rows={people} countries={new Map([[id, (countries.data ?? []).map((x) => x.country)]])} />
+          <ReachNotes />
         </section>
       )}
 

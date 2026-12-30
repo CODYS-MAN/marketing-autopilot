@@ -12,7 +12,7 @@ const brand = { name: "Flashblock", product_facts: "Flashcards that unlock apps.
 let id = 0;
 const ad = (o: Partial<PlanAd> = {}): PlanAd => ({
   id: `ad-${++id}`, competitor_id: "opal", provider: "meta_ad_library", platform: "meta", external_id: String(1000 + id), bodies: ["Just five more minutes. It's never five."], link_titles: [], format: "video",
-  started_on: "2026-10-01", stops_on: null, active: true, reach_eu: 100, reach_uk: null, reach_br: null, reach_by_country: { GB: 60, DE: 40 }, cta: "", landing_url: "", hook: "", link_url: "", last_seen_at: "2026-12-29T03:00:00Z", ...o,
+  started_on: "2026-10-01", stops_on: null, active: true, reach_eu: 100, reach_uk: null, reach_br: null, reach_by_country: { GB: 60, DE: 40 }, reach_by_age: {}, targeting: {}, cta: "", landing_url: "", hook: "", link_url: "", last_seen_at: "2026-12-29T03:00:00Z", ...o,
 });
 type PlanAnalysisAnswer = PlanFindingsAnswer & PlanCampaignsAnswer;
 const analysisIssues = (a: PlanAnalysisAnswer, c: AnalysisContext) => [...findingsIssues(a, c), ...campaignIssues(a, c)];

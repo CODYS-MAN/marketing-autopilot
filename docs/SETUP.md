@@ -151,7 +151,7 @@ The login lasts about 60 days. The Ads page warns a week before it ends; connect
 
 ### Plans and paused drafts
 
-Plans, campaign ideas, scripts and the settings to enter by hand need no setup. `ADS_PLAN_RUNS_PER_DAY` on the worker (default 8) limits how many Claude runs one workspace can start in 24 hours. **Suggest ads** counts as one run, or as two if the competitors' ads have to be read first. In December 2026 an analysis cost about $0.85 of Claude credit and the scripts about $0.15. Six suggested ads cost about $1 when the competitors had to be read first (4 to 5 minutes), about $0.25 when they had been read that week (90 seconds), and three variations of one ad about $0.15. All of it is paid by the one key on the worker.
+Plans, campaign ideas, scripts and the settings to enter by hand need no setup. `ADS_PLAN_RUNS_PER_DAY` on the worker (default 8) limits how many Claude runs one workspace can start in 24 hours. **Suggest ads** counts as one run, or as two if the competitors' ads have to be read first. In December 2026 an analysis cost about $0.85 of Claude credit and the scripts about $0.15. Six suggested ads cost about $1 when the competitors had to be read first (4 to 5 minutes), about $0.25 when they had been read that week (90 seconds), and three variations of one ad about $0.15. **Suggest audiences** counts as one run and cost about $0.10 (30 seconds). All of it is paid by the one key on the worker.
 
 To let the app create the paused campaign itself:
 

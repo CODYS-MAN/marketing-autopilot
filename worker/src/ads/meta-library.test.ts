@@ -34,8 +34,8 @@ describe("Meta Ad Library", () => {
         total_reach_by_location: [{ key: "EU", value: 30 }, { key: "UK", value: "12" }],
         eu_total_reach: 999,
         age_country_gender_reach_breakdown: [
-          { country: "DE", age_gender_breakdowns: [{ male: 5, female: 6 }, { unknown: 1 }] },
-          { country: "GB", age_gender_breakdowns: [{ female: 12 }] },
+          { country: "DE", age_gender_breakdowns: [{ age_range: "18-24", male: 5, female: 6 }, { age_range: "Unknown", unknown: 1 }] },
+          { country: "GB", age_gender_breakdowns: [{ age_range: "18-24", female: 8 }, { age_range: "65+", female: 4 }] },
         ],
         publisher_platforms: ["FACEBOOK", "INSTAGRAM"],
         beneficiary_payers: [{ payer: "Old", beneficiary: "Old", current: false }, { payer: "New", beneficiary: "New", current: true }],
@@ -43,6 +43,8 @@ describe("Meta Ad Library", () => {
       true,
     );
     expect(ad).toMatchObject({ bodies: ["Hi"], started_on: "2026-11-02", stops_on: null, reach_eu: 30, reach_uk: 12, reach_br: null, reach_by_country: { DE: 12, GB: 12 }, placements: ["facebook", "instagram"] });
+    // The group "Unknown" counts for the country, but says nothing about ages.
+    expect(ad.reach_by_age).toEqual({ "18-24": { men: 5, women: 14, unknown: 0 }, "65+": { men: 0, women: 4, unknown: 0 } });
     expect(ad.targeting.payers).toEqual([{ payer: "New", beneficiary: "New" }]);
     // What the API really answers for the UK.
     expect(toLibraryAd({ id: "3", total_reach_by_location: [{ key: "GB", value: 456 }] }, true)).toMatchObject({ reach_uk: 456, reach_eu: null });

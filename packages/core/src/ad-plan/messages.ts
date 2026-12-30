@@ -1,3 +1,4 @@
+import { addReach, peopleWords, reachedPeople } from "../ads/audience";
 import { adCountries, daysRunning, metaAdUrl, totalReach } from "../ads/library";
 import { shortName } from "../ads/match";
 import type { LibraryAdRow } from "../ads/types";
@@ -11,7 +12,7 @@ import type { AdMessage, Confidence } from "./types";
 export type PlanAd = Pick<
   LibraryAdRow,
   | "id" | "competitor_id" | "provider" | "platform" | "external_id" | "bodies" | "link_titles" | "format" | "started_on" | "stops_on" | "active"
-  | "reach_eu" | "reach_uk" | "reach_br" | "reach_by_country" | "cta" | "landing_url" | "hook" | "link_url" | "last_seen_at"
+  | "reach_eu" | "reach_uk" | "reach_br" | "reach_by_country" | "reach_by_age" | "targeting" | "cta" | "landing_url" | "hook" | "link_url" | "last_seen_at"
 >;
 
 /** What one analysis reads: enough for the patterns, within a sensible size and price. */
@@ -54,13 +55,14 @@ function weight(m: AdMessage): number {
 
 /** One line of facts about a message, written by code. */
 export function messageFacts(m: AdMessage): string {
+  const people = reachedPeople(m.people ?? {});
   const formats = Object.entries(m.formats).sort(([, a], [, b]) => b - a).map(([f]) => f);
   return [
     m.ads === 1 ? "1 ad" : `${m.ads.toLocaleString("en-US")} ads`,
     m.running ? `${m.running.toLocaleString("en-US")} running` : "none running",
     m.longest_days !== null && `longest ${m.longest_days} ${m.longest_days === 1 ? "day" : "days"}${m.longest_so_far ? " so far" : ""}`,
     m.relaunches > 0 && `brought back ${m.relaunches === 1 ? "once" : `${m.relaunches} times`}`,
-    m.reach !== null && `reached ${m.reach.toLocaleString("en-US")}`,
+    m.reach !== null && `reached ${m.reach.toLocaleString("en-US")}${people ? ` (${peopleWords(people)})` : ""}`,
     formats.length > 0 && formats.join(", "),
     m.countries.length > 0 && m.countries.slice(0, 4).join(", "),
   ].filter(Boolean).join(" · ");
@@ -106,6 +108,7 @@ export function groupMessages(ads: PlanAd[], competitors: { id: string; name: st
       longest_so_far: ranked.some((r) => r.a.active && r.days !== null && r.days === Math.max(...days)),
       relaunches: relaunches(starts),
       reach: reach.length ? reach.reduce((x, y) => x + y, 0) : null,
+      people: list.reduce((sum, a) => addReach(sum, a.reach_by_age), {}),
       countries: adCountries({ reach_by_country: byCountry }),
       formats,
       cta: pick((a) => a.cta),

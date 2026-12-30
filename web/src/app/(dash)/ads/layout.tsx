@@ -2,6 +2,7 @@ import Link from "next/link";
 
 const TABS = [
   { href: "/ads", label: "Competitors" },
+  { href: "/ads/audiences", label: "Audiences" },
   { href: "/ads/plans", label: "Plans" },
 ];
 

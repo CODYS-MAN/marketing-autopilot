@@ -3,8 +3,8 @@ import type { AdsCompetitor } from "@ma/core";
 import type { requireBrand } from "./auth";
 
 type Ctx = Awaited<ReturnType<typeof requireBrand>>;
-type AdsJob = "ads_find_competitors" | "ads_look_up_competitor" | "ads_sync_library" | "ads_summarize";
-const KEYS: Record<AdsJob, string> = { ads_find_competitors: "ads-find", ads_look_up_competitor: "ads-lookup", ads_sync_library: "ads-sync", ads_summarize: "ads-summary" };
+type AdsJob = "ads_find_competitors" | "ads_look_up_competitor" | "ads_sync_library" | "ads_summarize" | "ads_suggest_audiences";
+const KEYS: Record<AdsJob, string> = { ads_find_competitors: "ads-find", ads_look_up_competitor: "ads-lookup", ads_sync_library: "ads-sync", ads_summarize: "ads-summary", ads_suggest_audiences: "ads-audiences" };
 
 /** Queues ads work. False if the same work is already queued or running. */
 export async function enqueueAds(ctx: Ctx, type: AdsJob, competitorId?: string, extra: Record<string, unknown> = {}): Promise<boolean> {

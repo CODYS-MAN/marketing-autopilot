@@ -87,7 +87,7 @@ const must = <T>(r: { data: T | null; error: { message: string } | null }, what:
   if (r.error) throw new Error(`${what}: ${r.error.message}`);
   return r.data as T;
 };
-const nowOf = (deps: PlanDeps) => deps.now?.() ?? new Date();
+const nowOf = (deps: Pick<PlanDeps, "now">) => deps.now?.() ?? new Date();
 
 async function load(db: Db, job: PlanJob): Promise<{ brand: Brand; plan: AdPlan } | null> {
   const brand = must(await db.from("brands").select("*").eq("id", job.brand_id).maybeSingle<Brand>(), "brands");
@@ -107,7 +107,7 @@ async function refuseIfLocked(db: Db, planId: string) {
 }
 
 /** Counts this run, or refuses it. */
-async function countRun(deps: PlanDeps, brandId: string, kind: "analysis" | "scripts" | "ideas") {
+export async function countRun(deps: Pick<PlanDeps, "db" | "runsPerDay" | "now">, brandId: string, kind: "analysis" | "scripts" | "ideas" | "audiences") {
   const since = new Date(nowOf(deps).getTime() - DAY_MS).toISOString();
   const { count, error } = await deps.db.from("ad_plan_runs").select("id", { count: "exact", head: true }).eq("brand_id", brandId).gte("created_at", since);
   if (error) throw new Error(`ad_plan_runs: ${error.message}`);
@@ -116,7 +116,7 @@ async function countRun(deps: PlanDeps, brandId: string, kind: "analysis" | "scr
 }
 
 /** One answer, and a second one if the first has faults a check can name. */
-async function askTwice<T extends z.ZodType>(deps: PlanDeps, req: StructuredRequest<T>, issuesOf: (a: z.infer<T>) => string[]): Promise<z.infer<T>> {
+export async function askTwice<T extends z.ZodType>(deps: Pick<PlanDeps, "claude">, req: StructuredRequest<T>, issuesOf: (a: z.infer<T>) => string[]): Promise<z.infer<T>> {
   const first = await deps.claude()(req);
   const issues = issuesOf(first);
   if (issues.length === 0) return first;
@@ -131,13 +131,13 @@ async function askTwice<T extends z.ZodType>(deps: PlanDeps, req: StructuredRequ
 
 type Competitor = { id: string; name: string };
 
-async function loadAds(db: Db, brandId: string): Promise<PlanAd[]> {
+export async function loadAds(db: Db, brandId: string): Promise<PlanAd[]> {
   const ads: PlanAd[] = [];
   for (let from = 0; from < MAX_ADS; from += PAGE) {
     const page = must(
       await db
         .from("ads_library_ads")
-        .select("id, competitor_id, provider, platform, external_id, bodies, link_titles, format, started_on, stops_on, active, reach_eu, reach_uk, reach_br, reach_by_country, cta, landing_url, hook, link_url, last_seen_at")
+        .select("id, competitor_id, provider, platform, external_id, bodies, link_titles, format, started_on, stops_on, active, reach_eu, reach_uk, reach_br, reach_by_country, reach_by_age, targeting, cta, landing_url, hook, link_url, last_seen_at")
         .eq("brand_id", brandId)
         .order("id")
         .range(from, from + PAGE - 1)
@@ -284,7 +284,10 @@ export async function handleAdsPlanScripts(deps: PlanDeps, job: PlanJob): Promis
 const PAINS = 20;
 const EARLIER = 30;
 
-/** An analysis from the last days for the same country and audience, unless people have added something since. */
+/**
+ * An analysis from the last days for the same country, unless people have added something since. The ads are
+ * the same whoever ours are for; one made for the same audience still comes first.
+ */
 async function recentAnalysis(deps: PlanDeps, plan: AdPlan): Promise<{ analysis: PlanAnalysis; analysed_at: string } | null> {
   const since = new Date(nowOf(deps).getTime() - REUSE_DAYS * DAY_MS).toISOString();
   const ads = () => deps.db.from("ads_library_ads").select("id", { count: "exact", head: true }).eq("brand_id", plan.brand_id);
@@ -301,7 +304,8 @@ async function recentAnalysis(deps: PlanDeps, plan: AdPlan): Promise<{ analysis:
   const competitors = count(rivals, "ads_competitors");
   const byHand = count(manual, "ads_library_ads") + count(hooks, "ads_library_ads");
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  return (must(plans, "ad_plans") ?? []).find((p) => same(p.audience, plan.audience) && p.analysis.read.competitors === competitors && p.analysis.read.by_hand === byHand) ?? null;
+  const usable = (must(plans, "ad_plans") ?? []).filter((p) => p.analysis.read.competitors === competitors && p.analysis.read.by_hand === byHand);
+  return usable.find((p) => same(p.audience, plan.audience)) ?? usable[0] ?? null;
 }
 
 export async function handleAdsPlanIdeas(deps: PlanDeps, job: PlanJob & { like?: number; fresh?: boolean }): Promise<void> {

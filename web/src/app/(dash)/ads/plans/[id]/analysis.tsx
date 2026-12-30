@@ -6,9 +6,9 @@ export const CONFIDENCE: Record<Confidence, string> = { high: "bg-emerald-100 te
 
 export const Out = ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>;
 
-export function AdLinks({ m }: { m: AdMessage }) {
+export function AdLinks({ m, label }: { m: AdMessage; label?: string }) {
   const urls = m.examples.filter((e) => e.url);
-  return <>{urls.map((e, i) => <span key={e.id}>{i > 0 && ", "}<Out href={e.url}>ad {i + 1}</Out></span>)}</>;
+  return <>{urls.map((e, i) => <span key={e.id}>{i > 0 && ", "}<Out href={e.url}>{label ?? `ad ${i + 1}`}</Out></span>)}</>;
 }
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (

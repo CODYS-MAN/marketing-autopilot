@@ -61,6 +61,30 @@ export interface AdTargeting {
   payers?: { payer: string; beneficiary: string }[];
 }
 
+/** The age groups Meta counts people in. */
+export const AGE_GROUPS = ["13-17", "18-24", "25-34", "35-44", "45-54", "55-64", "65+"] as const;
+export type AgeGroup = (typeof AGE_GROUPS)[number];
+export interface AgeReach {
+  men: number;
+  women: number;
+  unknown: number;
+}
+export type ReachByAge = Partial<Record<AgeGroup, AgeReach>>;
+
+/** Views ads_competitor_reach and ads_competitor_targeting. */
+export interface CompetitorReachRow extends AgeReach {
+  brand_id: string;
+  competitor_id: string;
+  age: AgeGroup;
+}
+export interface CompetitorTargetingRow {
+  brand_id: string;
+  competitor_id: string;
+  ages: string[] | null;
+  gender: string | null;
+  ads: number;
+}
+
 /** What an ad library knows about one ad. Empty or null = the source didn't say. */
 export interface LibraryAd {
   external_id: string;
@@ -83,6 +107,8 @@ export interface LibraryAd {
   reach_uk: number | null;
   reach_br: number | null;
   reach_by_country: Record<string, number | null>;
+  /** People reached by age and gender, over all countries. Empty if the source doesn't say. */
+  reach_by_age: ReachByAge;
   targeting: AdTargeting;
 }
 

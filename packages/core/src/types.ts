@@ -224,6 +224,7 @@ export type JobType =
   | "ads_plan_analysis"
   | "ads_plan_scripts"
   | "ads_plan_ideas"
+  | "ads_suggest_audiences"
   | "ads_draft_check"
   | "ads_draft_create";
 
@@ -281,6 +282,8 @@ export interface JobPayloads {
   ads_plan_scripts: { brand_id: string; plan_id: string };
   /** "Suggest ads": a list of single ads with scripts. `like` = variations of that one; `fresh` = read the ads again first. */
   ads_plan_ideas: { brand_id: string; plan_id: string; like?: number; fresh?: boolean };
+  /** Suggests who our ads could be for, from what competitors' ads say and whom they reached. */
+  ads_suggest_audiences: { brand_id: string };
   /** Checks the ad account and builds the setup. Started by check_ad_draft() only. */
   ads_draft_check: { brand_id: string; plan_id: string };
   /** Creates the approved setup in Meta, paused. Started by approve_ad_draft() only. */
