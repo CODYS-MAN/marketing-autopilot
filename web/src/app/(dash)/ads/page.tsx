@@ -1,4 +1,4 @@
-import { type AdsCompetitor, type AdsCounts, type AdsIdentity, type AdsSettings, type AdsSync, daysRunning, openChoices } from "@ma/core";
+import { type AdPlan, type AdsCompetitor, type AdsCounts, type AdsIdentity, type AdsSettings, type AdsSync, daysRunning, IDEAS_PER_RUN, openChoices, REUSE_DAYS } from "@ma/core";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -6,10 +6,13 @@ import { SubmitButton } from "@/components/submit-button";
 import { requireBrand } from "@/lib/auth";
 import { confirmCompetitor, removeCompetitor } from "./actions";
 import { AddCompetitorsForm, FindCompetitorsForm } from "./forms";
-import { ago, num } from "./format";
+import { ago, country, day, num, planCountries } from "./format";
 import { ConnectionNotice, loadConnection } from "./notices";
+import { SuggestForm } from "./plans/forms";
 
 type Row = AdsCompetitor & { ads_competitor_identities: Pick<AdsIdentity, "kind" | "external_id" | "status">[] };
+
+type Plan = Pick<AdPlan, "id" | "kind" | "market" | "audience" | "running" | "analysed_at" | "created_at"> & { first_ad: string | null };
 
 const hasPage = (c: Row) => c.ads_competitor_identities.some((i) => i.kind === "facebook_page" && i.status === "confirmed");
 
@@ -22,19 +25,53 @@ function IdButton({ id, action, children, className }: { id: string; action: (f:
   );
 }
 
+/** The short way from competitors to scripts. The result is a plan of its own, on the Plans tab. */
+function SuggestAds({ brand, competitors, plans, audience }: { brand: { name: string; product_facts: string }; competitors: number; plans: Plan[]; audience?: string }) {
+  const last = plans[0] ?? null;
+  const lists = plans.filter((p) => p.kind === "ads");
+  const writing = lists.find((p) => p.running === "ideas" && !p.first_ad);
+  const written = lists.find((p) => p.first_ad);
+  // eslint-disable-next-line react-hooks/purity -- a server component: rendered once per request
+  const since = new Date(Date.now() - REUSE_DAYS * 86_400_000).toISOString();
+  const read = last && plans.find((p) => p.market === last.market && p.audience === last.audience && p.analysed_at && p.analysed_at > since)?.analysed_at;
+  return (
+    <section className="card space-y-3">
+      <div>
+        <h2 className="font-semibold">Suggest ads</h2>
+        <p className="max-w-3xl text-sm text-zinc-500">
+          Claude finds the ideas in your competitors&rsquo; ads that fit {brand.name} best, and writes {IDEAS_PER_RUN} short video scripts of your own: some to make with AI, some for a creator to film.
+        </p>
+        {last && <p className="mt-1 text-sm">{country(last.market)}: {last.audience}</p>}
+      </div>
+      {!brand.product_facts.trim() ? (
+        <p className="text-sm">First describe your product in the <Link href="/brand" className="underline">brand kit</Link>.</p>
+      ) : competitors === 0 ? (
+        <p className="text-sm">First add competitors below.</p>
+      ) : writing ? (
+        <p className="flex flex-wrap items-center gap-3 text-sm text-zinc-600"><Working>Writing ads</Working><Link href={`/ads/plans/${writing.id}`} className="underline">Open the list</Link></p>
+      ) : (
+        <SuggestForm countries={planCountries()} known={last && { market: last.market, audience: last.audience }} audience={audience} read={read ? day(read) : null} />
+      )}
+      {!writing && written && <p className="text-sm"><Link href={`/ads/plans/${written.id}`} className="underline">Open your last list</Link> <span className="text-zinc-500">from {day(written.created_at)}</span></p>}
+    </section>
+  );
+}
+
 export default async function AdsPage({ searchParams }: PageProps<"/ads">) {
   const sp = await searchParams;
   const ctx = await requireBrand();
   const { supabase, brand } = ctx;
-  const [settings, competitors, counts, syncs, blog, connection] = await Promise.all([
+  const [settings, competitors, counts, syncs, blog, connection, plans, audience] = await Promise.all([
     supabase.from("ads_settings").select("*").eq("brand_id", brand.id).maybeSingle<AdsSettings>(),
     supabase.from("ads_competitors").select("*, ads_competitor_identities(kind, external_id, status)").eq("brand_id", brand.id).order("created_at").limit(500).returns<Row[]>(),
     supabase.from("ads_competitor_counts").select("*").returns<AdsCounts[]>(),
     supabase.from("ads_library_sync_latest").select("*").eq("brand_id", brand.id).returns<AdsSync[]>(),
     supabase.from("blog_settings").select("site_host").eq("brand_id", brand.id).maybeSingle<{ site_host: string }>(),
     loadConnection(ctx),
+    supabase.from("ad_plans").select("id, kind, market, audience, running, analysed_at, created_at, first_ad:ideas->0->>n").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(20).returns<Plan[]>(),
+    supabase.from("audiences").select("name").eq("brand_id", brand.id).eq("active", true).order("created_at").limit(1).returns<{ name: string }[]>(),
   ]);
-  const error = settings.error ?? competitors.error ?? counts.error ?? syncs.error;
+  const error = settings.error ?? competitors.error ?? counts.error ?? syncs.error ?? plans.error ?? audience.error;
   // Shown by the error screen: an empty list would look as if everything was gone.
   if (error) throw new Error(error.message);
   const rows = competitors.data ?? [];
@@ -52,6 +89,7 @@ export default async function AdsPage({ searchParams }: PageProps<"/ads">) {
       {sp.connected === "1" && connection?.status === "connected" && <p className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">Meta is connected. Ads appear within a few minutes.</p>}
       {typeof sp.error === "string" && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">{sp.error}</p>}
       <ConnectionNotice ctx={ctx} connection={connection} manage />
+      <SuggestAds brand={brand} competitors={confirmed.length} plans={plans.data ?? []} audience={audience.data?.[0]?.name} />
 
       <section className="card space-y-3">
         <h2 className="font-semibold">Competitors <span className="font-normal text-zinc-400">{confirmed.length}</span></h2>

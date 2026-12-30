@@ -220,7 +220,12 @@ export type JobType =
   | "ads_sync_library"
   | "ads_sync_all"
   | "ads_summarize"
-  | "research_pain_points";
+  | "research_pain_points"
+  | "ads_plan_analysis"
+  | "ads_plan_scripts"
+  | "ads_plan_ideas"
+  | "ads_draft_check"
+  | "ads_draft_create";
 
 export interface JobPayloads {
   generate_captions: { brief_id: string };
@@ -270,6 +275,16 @@ export interface JobPayloads {
   ads_summarize: { brand_id: string; competitor_id: string };
   /** Reads App Store reviews of similar apps and suggests pain points. */
   research_pain_points: { brand_id: string };
+  /** Works out what competitors' ads show and proposes three campaigns. */
+  ads_plan_analysis: { brand_id: string; plan_id: string };
+  /** Writes the scripts for the campaign the person chose. */
+  ads_plan_scripts: { brand_id: string; plan_id: string };
+  /** "Suggest ads": a list of single ads with scripts. `like` = variations of that one; `fresh` = read the ads again first. */
+  ads_plan_ideas: { brand_id: string; plan_id: string; like?: number; fresh?: boolean };
+  /** Checks the ad account and builds the setup. Started by check_ad_draft() only. */
+  ads_draft_check: { brand_id: string; plan_id: string };
+  /** Creates the approved setup in Meta, paused. Started by approve_ad_draft() only. */
+  ads_draft_create: { brand_id: string; plan_id: string };
 }
 
 export interface Job<T extends JobType = JobType> {

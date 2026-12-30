@@ -19,6 +19,15 @@ export async function enqueueAds(ctx: Ctx, type: AdsJob, competitorId?: string, 
   return !error;
 }
 
+export type PlanJob = "ads_plan_analysis" | "ads_plan_scripts" | "ads_plan_ideas";
+
+/** Queues Claude work for a plan. False if the same work is still in the queue. */
+export async function enqueuePlan(ctx: Ctx, type: PlanJob, planId: string, extra: { like?: number; fresh?: boolean } = {}): Promise<boolean> {
+  const { error } = await ctx.supabase.from("jobs").insert({ type, payload: { brand_id: ctx.brand.id, plan_id: planId, ...extra }, dedupe_key: `${type}:${planId}`, max_attempts: 3 });
+  if (error && !error.message.includes("duplicate key")) throw new Error(error.message);
+  return !error;
+}
+
 export async function isOwner(ctx: Ctx): Promise<boolean> {
   const { data } = await ctx.supabase.rpc("is_brand_owner", { p_brand: ctx.brand.id });
   return data === true;

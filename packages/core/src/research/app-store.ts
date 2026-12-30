@@ -12,6 +12,8 @@ export interface StoreApp {
   developer: string;
   url: string;
   website: string | null;
+  /** Oldest iOS version it runs on. */
+  min_os?: string;
 }
 
 export interface StoreReview {
@@ -39,7 +41,7 @@ export function parseAppStoreLink(text: string): { app_id: string; country: stri
   return { app_id, country: /^\/([a-z]{2})\//i.exec(url.pathname)?.[1]?.toLowerCase() ?? "us" };
 }
 
-type RawApp = { trackId?: number; trackName?: string; sellerName?: string; sellerUrl?: string; trackViewUrl?: string };
+type RawApp = { trackId?: number; trackName?: string; sellerName?: string; sellerUrl?: string; trackViewUrl?: string; minimumOsVersion?: string };
 
 function toApp(r: RawApp): StoreApp | null {
   if (!r.trackId || !r.trackName) return null;
@@ -51,6 +53,7 @@ function toApp(r: RawApp): StoreApp | null {
     developer: (r.sellerName ?? "").trim().slice(0, 200),
     url: `https://apps.apple.com/${link?.country ?? "us"}/app/id${r.trackId}`,
     website: r.sellerUrl ? websiteHost(r.sellerUrl) : null,
+    ...(r.minimumOsVersion ? { min_os: r.minimumOsVersion } : {}),
   };
 }
 

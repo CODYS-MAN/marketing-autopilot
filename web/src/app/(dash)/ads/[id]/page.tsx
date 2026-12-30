@@ -315,6 +315,7 @@ function AdCard({ ad }: { ad: LibraryAdRow }) {
         {fact("Where", ad.placements.map((p) => PLACEMENTS[p] ?? p).join(", ") || "—")}
         {fact("Countries", where.length ? <span title={where.map((x) => `${country(x)}${ad.reach_by_country[x] == null ? "" : ` ${num(ad.reach_by_country[x])}`}`).join("\n")}>{where.slice(0, 3).map(country).join(", ")}{where.length > 3 ? ` +${where.length - 3}` : ""}</span> : "—")}
         {fact("Reach", reach === null ? "—" : <span title="People reached in the EU, the UK and Brazil, estimated by Meta">{num(reach)}</span>)}
+        {ad.hook && fact("First seconds", ad.hook)}
         {fact("Button", ad.cta || unknown)}
         {fact("Landing page", ad.landing_url ? <a href={ad.landing_url} target="_blank" rel="noreferrer" className="break-all underline">{ad.landing_url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40)}</a> : unknown)}
         {ad.link_captions[0] && fact("Text on the link", ad.link_captions[0])}

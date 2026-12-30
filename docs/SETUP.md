@@ -131,7 +131,9 @@ Web search must be allowed for the Claude API organization (Claude Console → S
 
 A published change shows on the website within about 5 minutes, because Netlify keeps a copy for that long.
 
-## 9. Ads: competitors (optional)
+## 9. Ads (optional)
+
+### Competitors
 
 Suggestions, pasted lists, TikTok links and ads added by hand work without any setup. Reading competitors' Meta ads needs these steps:
 
@@ -146,3 +148,17 @@ The login lasts about 60 days. The Ads page warns a week before it ends; connect
 - Finding competitors and matching names use Claude with web search ($10 per 1,000 searches, plus tokens).
 - Meta's [Ad Library API page](https://www.facebook.com/ads/library/api/) limits sharing the raw data to people who also confirmed their identity and accepted its Platform Policy. Check this before inviting teammates to a workspace that uses it.
 - To try the page before Meta approves you, set `ADS_SAMPLE_DATA=1` on a local worker.
+
+### Plans and paused drafts
+
+Plans, campaign ideas, scripts and the settings to enter by hand need no setup. `ADS_PLAN_RUNS_PER_DAY` on the worker (default 8) limits how many Claude runs one workspace can start in 24 hours. **Suggest ads** counts as one run, or as two if the competitors' ads have to be read first. In December 2026 an analysis cost about $0.85 of Claude credit and the scripts about $0.15. Six suggested ads cost about $1 when the competitors had to be read first (4 to 5 minutes), about $0.25 when they had been read that week (90 seconds), and three variations of one ad about $0.15. All of it is paid by the one key on the worker.
+
+To let the app create the paused campaign itself:
+
+1. In the Meta app, open **Facebook Login for Business → Configurations** and create a third configuration: a **user access token** with `ads_management`, `ads_read` and `pages_show_list`. If `ads_management` isn't offered, add the Marketing API use case to the app first. Keep the other two configurations as they are, so reading competitors' ads never has the right to change anything.
+2. The return address is the same as above: `https://<your APP_URL host>/api/ads/meta/callback`.
+3. Set `META_ADS_LOGIN_CONFIG_ID` on the dashboard. Then open a plan with finished scripts, or a list of ads with some picked, and choose **Connect Meta Ads** as a workspace owner.
+
+- **Who can use it:** without Meta's App Review, only people with a role in your Meta app, for ad accounts they manage. For other people's accounts, `ads_management` needs Advanced Access and your business has to be verified. Until then they enter the setup by hand.
+- **Install ads need** the iPhone app registered with Meta, installs reported by Meta's SDK (version 8 or newer) or a measurement partner, and a Facebook Page. The page checks this and says what is missing.
+- **The app creates** one campaign and its ad sets, paused. Add the ads in Ads Manager when the videos are finished, and switch the campaign on there.

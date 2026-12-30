@@ -112,6 +112,10 @@ export function AddAdForm({ competitorId }: { competitorId: string }) {
         <label className="label" htmlFor="ad-text">Text of the ad</label>
         <textarea id="ad-text" name="text" rows={3} className="input" />
       </div>
+      <div>
+        <label className="label" htmlFor="ad-hook">What happens in the first 3 seconds</label>
+        <input id="ad-hook" name="hook" className="input" maxLength={300} placeholder="A phone lights up in a dark bedroom" />
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="ad-link">Link to the ad</label>
@@ -137,11 +141,12 @@ export function AddAdForm({ competitorId }: { competitorId: string }) {
   );
 }
 
-export function AdDetailsForm({ ad }: { ad: Pick<LibraryAdRow, "id" | "cta" | "landing_url"> }) {
+export function AdDetailsForm({ ad }: { ad: Pick<LibraryAdRow, "id" | "cta" | "landing_url" | "hook"> }) {
   const [state, action] = useActionState<ActionResult, FormData>(saveAdDetails, {});
   return (
     <form action={action} ref={keepValues} className="mt-2 space-y-2">
       <input type="hidden" name="id" value={ad.id} />
+      <input name="hook" aria-label="What happens in the first 3 seconds" className="input" defaultValue={ad.hook} maxLength={300} placeholder="What happens in the first 3 seconds" />
       <input name="cta" aria-label="Button text" className="input" defaultValue={ad.cta} placeholder="Button text" />
       <input name="landing_url" aria-label="Landing page" className="input" defaultValue={ad.landing_url} placeholder="https:// landing page" />
       <div className="flex items-center gap-3">

@@ -1,3 +1,5 @@
+import { PLAN_COUNTRIES } from "@ma/core";
+
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export const time = (iso: string) => `${new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
 export const num = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("en-US"));
@@ -18,3 +20,5 @@ export function country(code: string): string {
     return code;
   }
 }
+
+export const planCountries = () => PLAN_COUNTRIES.map((code) => ({ code, name: country(code) })).sort((a, b) => a.name.localeCompare(b.name, "en"));

@@ -86,6 +86,8 @@ First customer: Flashblock (iOS, App Store install goal). The design stays multi
   - Code: `worker/src/stats.ts`, `getMediaStats` and `getAccountInsights` in `worker/src/ig/graph.ts`, `web/src/app/(dash)/stats/`.
 
 ### 8. Ads advisor (on demand, per post)
+**Built so far:** ad plans from competitors' ads, with paused Meta drafts for iPhone installs, and single ad ideas with scripts from one click (README → Ad plans). The advisor per post, TikTok and results of our own ads are still open.
+
 **Inputs:**
 - The post (media, caption, locale) and its organic performance compared with the account's median.
 - Historical ad results by country, placement, and creative type.

@@ -39,6 +39,8 @@ const EnvSchema = z.object({
   PLAYBOOK_REFINE: z.enum(["0", "1"]).default("1"),
   /** "1" shows made-up competitor ads instead of asking Meta. For trying the Ads page only. */
   ADS_SAMPLE_DATA: z.enum(["0", "1"]).default("0"),
+  /** Analyses and script runs of ad plans one workspace may start in 24 hours. All share this Claude key. */
+  ADS_PLAN_RUNS_PER_DAY: z.coerce.number().int().min(1).max(100).default(8),
 });
 
 export type WorkerEnv = z.infer<typeof EnvSchema>;

@@ -389,6 +389,75 @@ select pg_temp.check((select array_agg(description) from pain_points where audie
 delete from audiences where name = 'Researched';
 select pg_temp.check((select audience_id is null and brand_id is not null from research_suggestions), 'deleting an audience keeps the suggestion');
 
+-- Ad plans: members plan and choose, an owner approves, and only then can anything go to Meta.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into ad_plans (brand_id, market, audience, daily_budget, currency, days, running) select v, 'US', 'Students', 20, 'USD', 5, 'analysis' from ids where k = 'brand';
+insert into ids select 'ad_plan', id from ad_plans;
+select pg_temp.check((select created_by from ad_plans) = '00000000-0000-0000-0000-00000000000a', 'a plan knows who made it');
+select pg_temp.expect_error($$insert into ad_plans (brand_id, market, audience, age_min, daily_budget, currency, days) select v, 'US', 'x', 16, 20, 'USD', 5 from ids where k = 'brand'$$, 'paid ads are for adults only');
+select pg_temp.expect_error($$insert into ad_plans (brand_id, market, audience, daily_budget, currency, days) select v, 'US', 'x', 0, 'USD', 5 from ids where k = 'brand'$$, 'a plan needs a budget');
+select pg_temp.expect_error($$insert into ad_plans (brand_id, market, audience) select v, 'US', 'x' from ids where k = 'brand'$$, 'a plan with campaigns needs its budget from the start');
+insert into jobs (type, payload) select 'ads_plan_analysis', jsonb_build_object('brand_id', b.v, 'plan_id', p.v) from ids b, ids p where b.k = 'brand' and p.k = 'ad_plan';
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_draft_create', jsonb_build_object('brand_id', b.v, 'plan_id', p.v) from ids b, ids p where b.k = 'brand' and p.k = 'ad_plan'$$, 'members cannot start creating a draft themselves');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_draft_check', jsonb_build_object('brand_id', b.v, 'plan_id', p.v) from ids b, ids p where b.k = 'brand' and p.k = 'ad_plan'$$, 'members cannot start a check around its function');
+select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'no draft before there are scripts');
+-- A list of ads needs no budget until some are picked.
+insert into ad_plans (brand_id, kind, market, audience, running) select v, 'ads', 'US', 'Students', 'ideas' from ids where k = 'brand';
+insert into ids select 'ad_list', id from ad_plans where kind = 'ads';
+insert into jobs (type, payload) select 'ads_plan_ideas', jsonb_build_object('brand_id', b.v, 'plan_id', p.v) from ids b, ids p where b.k = 'brand' and p.k = 'ad_list';
+update ad_plans set picked = '{1,2}', daily_budget = 20, currency = 'USD', days = 5 where kind = 'ads';
+select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_list'), '2027-01-04'), 'no draft of ads that nobody has written');
+select pg_temp.expect_error($$update ad_plans set picked = '{}' where kind = 'ads'$$, 'a campaign needs at least one ad');
+select pg_temp.as_service();
+update ad_plans set scripts = '{}', running = null;
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from ad_plans) + (select count(*) from ad_drafts) + (select count(*) from ad_draft_objects) = 0, 'non-members see nothing of the ad plans');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_plan_analysis', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot start an analysis');
+select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'non-members cannot check a draft');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check(check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'a member starts the check');
+select pg_temp.check((select status from ad_drafts) = 'checking' and (select count(*) from jobs where type = 'ads_draft_check') = 1, 'the check is one job');
+select pg_temp.as_service();
+select pg_temp.expect_error($$update ad_drafts set status = 'approved', setup = '{"budget": 100}'$$, 'not even the worker can approve a setup');
+update ad_drafts set status = 'ready', setup = '{"budget": 100}';
+insert into brand_members (brand_id, user_id, role) select v, '00000000-0000-0000-0000-00000000000b', 'editor' from ids where k = 'brand';
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check((select count(*) from ad_drafts) = 1, 'an editor sees the draft');
+select pg_temp.expect_error($$select approve_ad_draft((select v from ids where k = 'ad_plan'), (select setup_hash from ad_drafts))$$, 'an editor cannot approve it');
+select pg_temp.as_service();
+delete from brand_members where user_id = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
+select pg_temp.check(not approve_ad_draft((select v from ids where k = 'ad_plan'), md5('{"budget": 100}')), 'non-members cannot approve');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check(not approve_ad_draft((select v from ids where k = 'ad_plan'), 'another'), 'a setup that changed in the meantime is not approved');
+select pg_temp.check(not approve_ad_draft((select v from ids where k = 'ad_plan'), null), 'an approval must name the setup');
+select pg_temp.check((select status from ad_drafts) = 'ready' and not exists (select 1 from jobs where type = 'ads_draft_create'), 'a refused approval starts nothing');
+select pg_temp.check(approve_ad_draft((select v from ids where k = 'ad_plan'), (select setup_hash from ad_drafts)), 'an owner approves the setup');
+select pg_temp.check((select count(*) from jobs where type = 'ads_draft_create') = 1 and (select count(*) from audit_log where action = 'ad_draft_approved') = 1, 'the approval starts one job and is logged');
+select pg_temp.check(not approve_ad_draft((select v from ids where k = 'ad_plan'), (select setup_hash from ad_drafts)), 'approving twice does nothing');
+delete from ad_plans;
+select pg_temp.check((select count(*) from ad_plans) = 1, 'an approved plan cannot be deleted');
+select pg_temp.as_service();
+select pg_temp.expect_error($$update ad_drafts set setup = '{"budget": 9999}'$$, 'an approved setup cannot change');
+insert into ad_draft_objects (plan_id, brand_id, kind, position, name, state, sent_at) select p.v, b.v, 'campaign', 1, 'C', 'sent', now() from ids b, ids p where b.k = 'brand' and p.k = 'ad_plan';
+update ad_drafts set status = 'failed';
+select pg_temp.expect_error($$update ad_drafts set setup = '{"budget": 9999}'$$, 'a setup Meta may have cannot change');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-05'), 'no new check once Meta may have the campaign');
+select pg_temp.check(approve_ad_draft((select v from ids where k = 'ad_plan'), (select setup_hash from ad_drafts)), 'the same setup can be tried again');
+-- The short way: a draft needs written ads, a pick and a budget. (The first list went with "delete from ad_plans".)
+insert into ad_plans (brand_id, kind, market, audience) select v, 'ads', 'US', 'Students' from ids where k = 'brand';
+update ids set v = (select id from ad_plans where kind = 'ads') where k = 'ad_list';
+select pg_temp.as_service();
+update ad_plans set ideas = '[{"n": 1}, {"n": 2}]' where kind = 'ads';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_list'), '2027-01-04'), 'no draft before ads are picked');
+update ad_plans set picked = '{2}' where kind = 'ads';
+select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_list'), '2027-01-04'), 'no draft before there is a budget');
+update ad_plans set daily_budget = 20, currency = 'USD', days = 5 where kind = 'ads';
+select pg_temp.check(check_ad_draft((select v from ids where k = 'ad_list'), '2027-01-04'), 'picked ads with a budget can be checked');
+delete from ad_plans where kind = 'ads';
+
 -- ---------------------------------------------------------------------------
 -- Permissions, starting from the broad live ones (see the top of this file)
 -- ---------------------------------------------------------------------------
@@ -420,6 +489,13 @@ create temp table expected_grants (rel text, privs text);
 insert into expected_grants values
   ('account_stats', 'SELECT'), ('account_stats_latest', 'SELECT'),
   ('accounts', 'SELECT,UPDATE'),
+  ('ad_draft_objects', 'SELECT'), ('ad_drafts', 'SELECT'),
+  ('ad_plans', 'DELETE,SELECT'), ('ad_plans.ad_account_id', 'INSERT,UPDATE'), ('ad_plans.age_max', 'INSERT,UPDATE'),
+  ('ad_plans.age_min', 'INSERT,UPDATE'), ('ad_plans.app_store_url', 'INSERT,UPDATE'), ('ad_plans.audience', 'INSERT,UPDATE'),
+  ('ad_plans.brand_id', 'INSERT'), ('ad_plans.chosen', 'UPDATE'), ('ad_plans.currency', 'INSERT,UPDATE'),
+  ('ad_plans.daily_budget', 'INSERT,UPDATE'), ('ad_plans.days', 'INSERT,UPDATE'), ('ad_plans.earlier_results', 'INSERT,UPDATE'),
+  ('ad_plans.kind', 'INSERT'), ('ad_plans.last_error', 'UPDATE'), ('ad_plans.market', 'INSERT,UPDATE'), ('ad_plans.notes', 'INSERT,UPDATE'),
+  ('ad_plans.picked', 'UPDATE'), ('ad_plans.running', 'INSERT,UPDATE'),
   ('ads_competitor_counts', 'SELECT'), ('ads_competitor_countries', 'SELECT'),
   ('ads_competitor_identities', 'DELETE,INSERT,SELECT,UPDATE'), ('ads_competitor_summaries', 'SELECT'),
   ('ads_competitors', 'DELETE,INSERT,SELECT,UPDATE'),
@@ -427,7 +503,7 @@ insert into expected_grants values
   ('ads_connections.expires_at', 'SELECT'), ('ads_connections.id', 'SELECT'), ('ads_connections.kind', 'SELECT'),
   ('ads_connections.last_error', 'SELECT'), ('ads_connections.rate_limited_until', 'SELECT'),
   ('ads_connections.status', 'SELECT'), ('ads_connections.updated_at', 'SELECT'),
-  ('ads_library_ads', 'DELETE,INSERT,SELECT'), ('ads_library_ads.cta', 'UPDATE'), ('ads_library_ads.landing_url', 'UPDATE'),
+  ('ads_library_ads', 'DELETE,INSERT,SELECT'), ('ads_library_ads.cta', 'UPDATE'), ('ads_library_ads.hook', 'UPDATE'), ('ads_library_ads.landing_url', 'UPDATE'),
   ('ads_library_sync_latest', 'SELECT'), ('ads_library_syncs', 'SELECT'),
   ('ads_settings', 'SELECT'), ('ads_settings.brand_id', 'INSERT,UPDATE'),
   ('ads_settings.finding_competitors', 'INSERT,UPDATE'), ('ads_settings.website', 'INSERT,UPDATE'),
@@ -526,6 +602,11 @@ select pg_temp.expect_denied($$insert into ugc_settings (brand_id, mailbox_statu
 select pg_temp.expect_denied($$update blog_settings set last_run_on = current_date$$, 'members cannot change when the blog last ran');
 select pg_temp.expect_denied($$update ads_settings set last_error = 'x'$$, 'members cannot change the ads worker''s error');
 select pg_temp.expect_denied($$update ads_library_ads set reach_eu = 5$$, 'members cannot change an ad''s reach');
+select pg_temp.expect_denied($$update ad_plans set analysis = '{}'$$, 'members cannot rewrite an analysis');
+select pg_temp.expect_denied($$update ad_plans set ideas = '[]'$$, 'members cannot rewrite the suggested ads');
+select pg_temp.expect_denied($$update ad_drafts set status = 'ready'$$, 'members cannot unblock a draft');
+select pg_temp.expect_denied($$delete from ad_draft_objects$$, 'members cannot delete what was sent to Meta');
+select pg_temp.expect_denied($$select * from ad_plan_runs$$, 'members cannot see or reset the run limit');
 select pg_temp.expect_denied($$update research_suggestions set pain = 'x'$$, 'members cannot rewrite what research found');
 select pg_temp.expect_denied($$update research_settings set last_error = null$$, 'members cannot change the research worker''s error');
 select pg_temp.expect_denied($$select token_secret_id from ads_connections$$, 'members cannot see where an ads token is');

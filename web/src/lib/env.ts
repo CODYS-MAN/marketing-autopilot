@@ -26,6 +26,11 @@ export const serverEnv = {
    * Empty = the Ads page can't connect to Meta yet.
    */
   metaAdLibraryConfigId: () => process.env.META_ADLIB_LOGIN_CONFIG_ID ?? "",
+  /**
+   * A third login configuration, for paused drafts in the workspace's own ad account: a user token with
+   * ads_management. Empty = plans show the setup to enter by hand.
+   */
+  metaAdsConfigId: () => process.env.META_ADS_LOGIN_CONFIG_ID ?? "",
   igGraphVersion: () => process.env.IG_GRAPH_VERSION ?? "v27.0",
   /** TikTok app (developers.tiktok.com → your app): Login Kit + Content Posting API. */
   tiktokClientKey: () => req("TIKTOK_CLIENT_KEY"),

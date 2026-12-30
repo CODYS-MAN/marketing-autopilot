@@ -45,11 +45,12 @@ export async function findCompetitors(_prev: ActionResult, form: FormData): Prom
   });
 }
 
-export async function disconnectMeta(): Promise<void> {
+export async function disconnectMeta(form: FormData): Promise<void> {
+  const kind = z.enum(["meta_ad_library", "meta_ads"]).parse(form.get("kind"));
   const ctx = await requireBrand();
   if (!(await isOwner(ctx))) return;
-  fail((await ctx.supabase.from("ads_connections").delete().eq("brand_id", ctx.brand.id).eq("kind", "meta_ad_library")).error);
-  await ctx.supabase.from("audit_log").insert({ action: "ads_meta_disconnected", entity: "ads_connection", data: {} });
+  fail((await ctx.supabase.from("ads_connections").delete().eq("brand_id", ctx.brand.id).eq("kind", kind)).error);
+  await ctx.supabase.from("audit_log").insert({ action: "ads_meta_disconnected", entity: "ads_connection", data: { kind } });
   refresh();
 }
 
@@ -200,7 +201,7 @@ const link = z
   .trim()
   .max(2000)
   .refine((s) => !s || /^https?:\/\/[^\s]+$/i.test(s), "Enter links with https://");
-const Details = z.object({ cta: z.string().trim().max(100), landing_url: link });
+const Details = z.object({ cta: z.string().trim().max(100), landing_url: link, hook: z.string().trim().max(300, "Keep the first seconds under 300 characters") });
 
 export async function addAd(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   return run(async (ctx) => {
@@ -212,7 +213,7 @@ export async function addAd(_prev: ActionResult, form: FormData): Promise<Action
       format: z.enum(["image", "video", "text", "carousel"]),
       started_on: z.union([z.literal(""), z.string().date("Enter a valid date")]),
       country: z.string().trim().toUpperCase().regex(/^([A-Z]{2})?$/, "Enter the country as two letters, e.g. DE"),
-    }).parse(Object.fromEntries(["competitor_id", "platform", "text", "link_url", "format", "started_on", "country", "cta", "landing_url"].map((k) => [k, form.get(k) ?? ""])));
+    }).parse(Object.fromEntries(["competitor_id", "platform", "text", "link_url", "format", "started_on", "country", "cta", "landing_url", "hook"].map((k) => [k, form.get(k) ?? ""])));
     if (!v.text && !v.link_url) throw new Error("Enter the ad's text or a link to it.");
     if (v.started_on > new Date().toISOString().slice(0, 10)) throw new Error("The start date is in the future.");
     const { data: c } = await ctx.supabase.from("ads_competitors").select("name").eq("id", v.competitor_id).eq("brand_id", ctx.brand.id).maybeSingle<{ name: string }>();
@@ -231,6 +232,7 @@ export async function addAd(_prev: ActionResult, form: FormData): Promise<Action
       reach_by_country: v.country ? { [v.country]: null } : {},
       cta: v.cta,
       landing_url: v.landing_url,
+      hook: v.hook,
       link_url: v.link_url,
     });
     fail(error);
@@ -242,7 +244,7 @@ export async function addAd(_prev: ActionResult, form: FormData): Promise<Action
 export async function saveAdDetails(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   return run(async (ctx) => {
     const id = Id.parse(form.get("id"));
-    const v = Details.parse({ cta: form.get("cta") ?? "", landing_url: form.get("landing_url") ?? "" });
+    const v = Details.parse({ cta: form.get("cta") ?? "", landing_url: form.get("landing_url") ?? "", hook: form.get("hook") ?? "" });
     fail((await ctx.supabase.from("ads_library_ads").update(v).eq("id", id).eq("brand_id", ctx.brand.id)).error);
     return "Saved";
   });

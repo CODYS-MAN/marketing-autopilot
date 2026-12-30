@@ -14,7 +14,8 @@ export interface AdsSettings {
 export interface AdsConnection {
   id: string;
   brand_id: string;
-  kind: "meta_ad_library";
+  /** meta_ads creates drafts in the person's own ad account; meta_ad_library only reads public ads. */
+  kind: "meta_ad_library" | "meta_ads";
   status: "connected" | "needs_reauth";
   expires_at: string | null;
   last_error: string | null;
@@ -92,6 +93,8 @@ export interface LibraryAdRow extends LibraryAd {
   provider: AdProviderId;
   cta: string;
   landing_url: string;
+  /** What happens in the first seconds, filled in by a person. */
+  hook: string;
   link_url: string;
   first_seen_at: string;
   last_seen_at: string;

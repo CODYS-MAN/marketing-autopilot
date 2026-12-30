@@ -8,12 +8,13 @@ import { day, time } from "./format";
 
 type Ctx = Awaited<ReturnType<typeof requireBrand>>;
 
-export async function loadConnection(ctx: Ctx): Promise<AdsConnection | null> {
+/** meta_ad_library reads competitors' ads; meta_ads creates paused drafts in the workspace's own account. */
+export async function loadConnection(ctx: Ctx, kind: AdsConnection["kind"] = "meta_ad_library"): Promise<AdsConnection | null> {
   const { data, error } = await ctx.supabase
     .from("ads_connections")
     .select("id, brand_id, kind, status, expires_at, last_error, rate_limited_until")
     .eq("brand_id", ctx.brand.id)
-    .eq("kind", "meta_ad_library")
+    .eq("kind", kind)
     .maybeSingle<AdsConnection>();
   if (error) throw new Error(error.message);
   return data;
@@ -77,6 +78,7 @@ export async function ConnectionNotice({ ctx, connection: c, manage = false }: {
           <span>Meta is connected{c.expires_at ? ` until ${day(c.expires_at)}` : ""}.</span>
           {owner && (
             <form action={disconnectMeta}>
+              <input type="hidden" name="kind" value="meta_ad_library" />
               <SubmitButton className="underline">Disconnect</SubmitButton>
             </form>
           )}

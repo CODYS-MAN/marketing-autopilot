@@ -1,4 +1,5 @@
 import "server-only";
+import type { AdsConnection } from "@ma/core";
 import { serverEnv } from "./env";
 
 /**
@@ -6,13 +7,16 @@ import { serverEnv } from "./env";
  * facebook.com/ID, so unlike the Instagram login this one asks for a *user* token (its own login
  * configuration, permission ads_read). Such a token lasts about 60 days and can't be renewed in the
  * background: the person signs in again.
+ *
+ * The login for paused drafts in the workspace's own ad account works the same way, with a login
+ * configuration of its own, so that reading competitors' ads never needs the right to change anything.
  */
 
 export const redirectUri = () => `${serverEnv.appUrl()}/api/ads/meta/callback`;
 
-export function authorizeUrl(state: string): string {
-  const configId = serverEnv.metaAdLibraryConfigId();
-  if (!configId) throw new Error("META_ADLIB_LOGIN_CONFIG_ID is not set (see docs/SETUP.md → Ads)");
+export function authorizeUrl(state: string, kind: AdsConnection["kind"]): string {
+  const configId = kind === "meta_ads" ? serverEnv.metaAdsConfigId() : serverEnv.metaAdLibraryConfigId();
+  if (!configId) throw new Error(`${kind === "meta_ads" ? "META_ADS_LOGIN_CONFIG_ID" : "META_ADLIB_LOGIN_CONFIG_ID"} is not set (see docs/SETUP.md → Ads)`);
   const u = new URL(`https://www.facebook.com/${serverEnv.igGraphVersion()}/dialog/oauth`);
   u.searchParams.set("client_id", serverEnv.metaAppId());
   u.searchParams.set("config_id", configId);

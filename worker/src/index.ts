@@ -2,7 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { randomBytes } from "node:crypto";
 import { AppStore, type JobPayloads } from "@ma/core";
 import { type AdsDeps, handleAdsFindCompetitors, handleAdsLookUpCompetitor, handleAdsSummarize, handleAdsSyncAll, handleAdsSyncLibrary, markAdsJobFailed } from "./ads/handlers";
+import { HttpMetaAds } from "./ads/meta-ads";
 import { MetaAdLibrary } from "./ads/meta-library";
+import { handleAdsDraftCheck, handleAdsDraftCreate, handleAdsPlanAnalysis, handleAdsPlanIdeas, handleAdsPlanScripts, markPlanJobFailed, type PlanDeps } from "./ads/plans";
 import { sampleAdLibrary } from "./ads/sample";
 import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
 import { anthropicStructuredStream, anthropicWebResearch, type StructuredStream, type WebResearch } from "./claude";
@@ -77,6 +79,15 @@ const adsDeps: AdsDeps = {
   library: (token) => new MetaAdLibrary({ token, version: env.IG_GRAPH_VERSION }),
   sample: env.ADS_SAMPLE_DATA === "1" ? sampleAdLibrary() : null,
 };
+const planDeps: PlanDeps = {
+  db,
+  claude: playbookDeps.claude,
+  research: blogDeps.research,
+  model: env.CLAUDE_MASTER_MODEL,
+  runsPerDay: env.ADS_PLAN_RUNS_PER_DAY,
+  meta: (token) => new HttpMetaAds({ token, version: env.IG_GRAPH_VERSION }),
+  store: new AppStore(),
+};
 const researchDeps: ResearchDeps = { db, claude: playbookDeps.claude, model: env.CLAUDE_MASTER_MODEL, store: new AppStore() };
 function getWriter(): Copywriter {
   writer ??= new Copywriter(anthropicStructuredCall(claudeClient()), {
@@ -117,6 +128,7 @@ await runLanes(db, {
     await markMusicChangeFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markBlogJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markAdsJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
+    await markPlanJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
     await markResearchJobFailed(db, job.type, job.payload as Record<string, unknown>, message);
   },
   handlers: {
@@ -173,6 +185,11 @@ await runLanes(db, {
       log.info("ad library refresh", await handleAdsSyncAll(adsDeps));
     },
     ads_summarize: (job) => handleAdsSummarize(adsDeps, job.payload as JobPayloads["ads_summarize"]),
+    ads_plan_analysis: (job) => handleAdsPlanAnalysis(planDeps, job.payload as JobPayloads["ads_plan_analysis"]),
+    ads_plan_scripts: (job) => handleAdsPlanScripts(planDeps, job.payload as JobPayloads["ads_plan_scripts"]),
+    ads_plan_ideas: (job) => handleAdsPlanIdeas(planDeps, job.payload as JobPayloads["ads_plan_ideas"]),
+    ads_draft_check: (job) => handleAdsDraftCheck(planDeps, job.payload as JobPayloads["ads_draft_check"]),
+    ads_draft_create: (job) => handleAdsDraftCreate(planDeps, job.payload as JobPayloads["ads_draft_create"]),
     research_pain_points: (job) => handleResearchPainPoints(researchDeps, job.payload as JobPayloads["research_pain_points"]),
     refresh_tiktok_tokens: async () => {
       if (!tiktokApi) return;

@@ -76,12 +76,32 @@ The **Blog** page is a content factory for the product's website. It writes one 
 
 ## Ads
 
-The **Ads** page collects competitors and the ads they show. Performance and launching come later.
+The **Ads** page collects competitors and the ads they show, and turns them into plans. Reading the results of our own ads comes later.
 
 1. **Competitors** (`ads_find_competitors`): Claude reads the website and product facts, searches the web and suggests companies with a reason. A person confirms, removes or adds them.
 2. **Matching** (`ads_look_up_competitor`): finds the website, Facebook Page and TikTok advertiser. When several fit, the page asks which one it is.
 3. **Ads** (`ads_sync_library`, daily for every competitor through `ads_sync_all`): reads the Meta Ad Library through the `AdLibraryProvider` interface in `packages/core/src/ads/providers.ts`, so another source can be added. TikTok ads are links to its public library plus manual entry, because TikTok's terms don't allow this use of its data.
 4. **Patterns** (`ads_summarize`): Claude names the angles and offers, each tied to the ads it came from. Counts and days running come from the database, not from Claude.
+
+### Ad plans
+
+**Ads → Plans** turns competitors' ads into campaigns, scripts and a paused draft in Meta Ads. It works for every workspace: the product comes from the brand kit, the rest from the form. Code is in `packages/core/src/ad-plan/` (rules, prompts, checks) and `worker/src/ads/plans.ts` (jobs).
+
+1. **Analysis** (`ads_plan_analysis`): ads with the same words become one message. Code counts the signals (days running, number of ads, breaks and returns, reach), Claude searches the web for organic videos and missed rivals, then names patterns, gaps and three campaigns. Spend, clicks and costs of competitors aren't public, so text about them is sent back once and then dropped. Code lowers a confidence the ads don't support, and writes the list of what couldn't be checked.
+2. **Stop**: nothing goes on until a person chooses a campaign.
+3. **Scripts** (`ads_plan_scripts`): a screen recording, a brief for a real creator, an AI video with prompts, and a carousel. A check looks for gaps in time, too many words, banned claims, numbers that aren't in the product facts, and wording copied from a competitor's ad. What Claude doesn't fix is shown to the person.
+4. **Setup** (`ads_draft_check`): is the ad account active, the app registered with Meta, installs tracked, a Page connected? If something is missing, the page says how to fix it. It never builds another kind of campaign instead. The setup can always be entered by hand.
+5. **Stop**: an owner approves exactly the setup they see. `approve_ad_draft()` compares its hash, and a trigger keeps an approved setup from changing.
+6. **Draft** (`ads_draft_create`): one new campaign and its ad sets, all paused. `worker/src/ads/meta-ads.ts` refuses every status but `PAUSED` and has no call that switches on, changes or deletes anything. Each object is recorded before the call and its ID is Meta's idempotency key, so a retry can't create a second campaign. Ads aren't created: they need the finished videos.
+
+**Suggest ads**, the button at the top of the Ads page, is the short way (`ad_plans.kind = 'ads'`, job `ads_plan_ideas`). It needs only a country and an audience, and takes both from the last plan.
+
+1. It reads the competitors as in step 1, but asks for no campaigns. An analysis for the same country and audience is used again for 7 days, unless competitors, ads or video openings were added by hand since.
+2. Claude writes six ads, the best fit first: each one script, with prompts for a video tool or a brief for a creator. It also gets the active pain points of the Audiences page and the ads suggested before. The checks are those of the scripts, and code counts how strong the signals behind each ad are. An idea says whether competitors use it, use something close, or don't use it at all: the further away, the lower its signals can be, so strong ads of a rival never vouch for an idea that rival doesn't use.
+3. **More like this** adds three variations of one ad to the end of the list.
+4. A person ticks up to six ads and enters the budget. They share one ad set, so a small budget isn't split. From there it goes on with steps 4 to 6.
+
+Every workspace shares one Claude key, so `ADS_PLAN_RUNS_PER_DAY` limits the runs of each.
 
 Setup: [docs/SETUP.md](docs/SETUP.md) → 9.
 
