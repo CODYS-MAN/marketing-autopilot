@@ -70,7 +70,7 @@ export interface PlanDeps {
   /** Claude runs a workspace may start in 24 hours: all workspaces share one Claude account. */
   runsPerDay: number;
   meta: (token: string) => MetaAdsApi;
-  store: Pick<AppStore, "lookUp">;
+  store: Pick<AppStore, "lookUp" | "search" | "reviews">;
   now?: () => Date;
 }
 

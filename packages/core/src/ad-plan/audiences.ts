@@ -3,20 +3,25 @@ import { chosenWords, type CompetitorAudience, peopleWords, shareWithin } from "
 import { normalName } from "../ads/match";
 import { messagesPart } from "./analysis";
 import { BASIS_CAP } from "./ideas";
+import type { AudienceTerms } from "./interests";
 import { confidenceCap, lower } from "./messages";
 import { wordIssues } from "./scripts";
 import { allowed, clean, DATA_ONLY, JUDGE_RULES, numbers, PLAN_RULES, type PlanBrand, productPart, provenIn, real, secretsIn, withoutTags } from "./shared";
-import type { AdMessage, AudienceIdea, AudienceIdeas, SpeaksTo } from "./types";
+import type { AdMessage, AppUsers, AudienceIdea, AudienceIdeas, SpeaksTo } from "./types";
+import { usersPart } from "./users";
 
 /**
  * "Suggest audiences": whom competitors' ads speak to, and who ours could be for. What competitors chose
- * in Meta and whom their ads reached is counted by code; Claude only reads the words of the ads.
+ * in Meta and whom their ads reached is counted by code; Claude reads the words of the ads, and what
+ * reviewers say about themselves (users.ts). The interests come from Meta's list afterwards (interests.ts).
  */
 
 const MIN_IDEAS = 3;
 const MAX_AUDIENCES = 4;
 const MAX_CITED = 3;
 const MAX_GROUPS = 4;
+const MAX_USER_TRAITS = 4;
+const MAX_TERMS = 8;
 const NAME_CHARS = 60;
 const WHO_CHARS = 300;
 
@@ -39,14 +44,15 @@ How to choose people:
 - Never choose or describe people by health, illness, religion, origin, politics, sexuality, money troubles or anything else that private.
 - Don't suggest an audience by gender. If most people reached were women or men, that can shape the pictures of an ad, not who may see it.
 - Only people our product really helps, going by the product facts.
-- Interests and customer lists of competitors aren't public. Never guess them.
+- Which interests and customer lists competitors picked isn't public. Never claim to know it.
+- What reviewers say about themselves is the best hint who really uses such apps. Few people write reviews, so call it a hint and not a share of all users.
 
 How to write:
 ${PLAN_RULES}
 
 ${DATA_ONLY}`;
 
-export function audiencesRequest(o: { messages: AdMessage[]; competitors: CompetitorAudience[]; ours: OurAudience[] }): string {
+export function audiencesRequest(o: { messages: AdMessage[]; competitors: CompetitorAudience[]; ours: OurAudience[]; users?: AppUsers[] }): string {
   const lines = o.competitors.map((c, i) => {
     const facts = [
       c.ages.length > 0 && `chose ages: ${chosenWords(c.ages)}`,
@@ -60,6 +66,9 @@ ${lines.join("\n") || "(none)"}
 
 Their ads, grouped by message:
 ${messagesPart(o.messages)}
+
+What people say about themselves in App Store reviews of these and similar apps:
+${usersPart(o.users ?? []) || "(no reviews that say anything)"}
 
 Audiences we already write for:
 ${o.ours.map((a) => `- ${clean(a.name)}${a.description ? `: ${clean(a.description)}` : ""}${a.pains.length ? ` They struggle with: ${a.pains.map(clean).join("; ")}` : ""}`).join("\n") || "(none yet)"}
@@ -91,6 +100,8 @@ export const AudienceIdeasSchema = z.object({
       basis: z.enum(["same", "close", "gap"]).describe("same: competitors' ads speak to these people. close: to similar people or a similar moment. gap: none of the ads we read does"),
       evidence: z.string().describe("What competitors' ads suggest about these people, at most 35 words. For a gap, whom they speak to instead. No reach numbers: those are printed next to it. No spend, clicks or costs"),
       messages: numbers(`Numbers of the messages that speak to these or similar people, at most ${MAX_CITED}, the strongest first. For a gap, empty`),
+      users: numbers(`Numbers of what reviewers say that shows such people use similar apps, at most ${MAX_USER_TRAITS}, the strongest first; empty if nothing does`),
+      interests: z.array(z.string()).describe(`5 to ${MAX_TERMS} things these people follow or spend time on, to look up in Meta's list of interests: subjects, activities, well-known media, brands or kinds of software. Each a common name of 1 to 3 words, e.g. Medical school, Online learning, Podcasts. Nothing private such as health, religion or politics`),
       ours: z.string().describe("Exact name of the audience of ours it makes sharper; empty if it's a new one"),
     }),
   ).describe("The best fit first"),
@@ -102,6 +113,7 @@ export interface AudiencesContext {
   messages: AdMessage[];
   competitors: CompetitorAudience[];
   ours: OurAudience[];
+  users?: AppUsers[];
 }
 
 const ofCompetitor = (ns: number[], c: CompetitorAudience | undefined, messages: AdMessage[]) =>
@@ -131,6 +143,7 @@ export function audiencesIssues(a: AudienceIdeasAnswer, c: AudiencesContext): st
 /** What is saved: only messages that exist, a strength the ads allow, and shares counted by code. */
 export function checkedAudiences(answer: AudienceIdeasAnswer, c: AudiencesContext): AudienceIdeas {
   const a = withoutTags(answer);
+  const traits = (c.users ?? []).flatMap((u) => u.traits);
   const speaks: SpeaksTo[] = c.competitors.flatMap((who, i) => {
     const groups = a.speaks_to
       .filter((s) => s.competitor === i + 1)
@@ -159,6 +172,7 @@ export function checkedAudiences(answer: AudienceIdeasAnswer, c: AudiencesContex
         basis,
         signal: lower(BASIS_CAP[basis], confidenceCap(messages.map((n) => c.messages.find((m) => m.n === n)!))),
         messages,
+        users: real(x.users, traits).slice(0, MAX_USER_TRAITS),
         // Of the adults: people under 18 aren't part of any audience here. Everybody is no finding.
         reached: from === 18 && to === 65 ? [] : c.competitors.flatMap((who) => {
           const adults = who.reached ? shareWithin(who.reached, 18, 65) : 0;
@@ -174,10 +188,16 @@ export function checkedAudiences(answer: AudienceIdeasAnswer, c: AudiencesContex
   return {
     summary: allowed(a.summary) ? a.summary.trim() : "",
     speaks_to: speaks.map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, messages: renumber(g.messages) })) })),
+    users: c.users ?? [],
     audiences: audiences.map((x) => ({ ...x, messages: renumber(x.messages) })),
     messages: used.map((n, i) => ({ ...c.messages.find((m) => m.n === n)!, n: i + 1 })),
     read: { competitors: c.competitors.length, messages: c.messages.length },
   };
+}
+
+/** The words to look up in Meta's list, by the number each saved audience has. */
+export function termsOf(answer: AudienceIdeasAnswer, saved: AudienceIdea[]): AudienceTerms[] {
+  return saved.map((a) => ({ n: a.n, name: a.name, who: a.who, terms: (answer.audiences.find((x) => x.name.slice(0, NAME_CHARS) === a.name)?.interests ?? []).slice(0, MAX_TERMS) }));
 }
 
 /** The words a list of ads is started with. */

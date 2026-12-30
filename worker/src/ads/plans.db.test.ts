@@ -59,6 +59,7 @@ describe.skipIf(!url || !key)("ad plans on a local database", () => {
 
   const api: MetaAdsApi = {
     facts: async () => facts,
+    interests: async () => [],
     validate: async (_a, what, p) => void calls.push(`validate ${what} ${p.status}`),
     create: async (_a, what, params, k) => {
       calls.push(`create ${what}`);
@@ -112,7 +113,7 @@ describe.skipIf(!url || !key)("ad plans on a local database", () => {
       model: "m",
       runsPerDay: 3,
       meta: () => api,
-      store: { lookUp: async () => ({ app_id: "6400000000", name: "F", developer: "", url: "", website: null, min_os: "17.0" }) },
+      store: { lookUp: async () => ({ app_id: "6400000000", name: "F", developer: "", url: "", website: null, min_os: "17.0" }), search: async () => [], reviews: async () => [] },
       now: () => NOW,
     };
   });

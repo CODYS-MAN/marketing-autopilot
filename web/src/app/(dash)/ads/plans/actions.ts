@@ -162,6 +162,9 @@ export async function chooseCampaign(_prev: ActionResult, form: FormData): Promi
 // "Suggest ads": a list of single ads
 // ---------------------------------------------------------------------------------------------
 
+/** From the card of a suggested audience, where they came out of Meta's own list. Meta checks them again before a draft. */
+const Interests = z.array(z.object({ id: z.string().regex(/^\d{5,20}$/), name: z.string().trim().min(1).max(200), low: z.number().int().nullable(), high: z.number().int().nullable() })).max(10);
+
 const Ages = Fields.pick({ age_min: true, age_max: true }).refine((v) => v.age_min <= v.age_max, AGES);
 
 /** One click: country and audience come from the last plan, everything else is asked for once ads are picked. A suggested audience brings its ages. */
@@ -171,6 +174,7 @@ export async function suggestAds(_prev: ActionResult, form: FormData): Promise<A
     const ctx = await requireBrand();
     const v = Fields.pick({ market: true, audience: true }).parse({ market: form.get("market") ?? "", audience: form.get("audience") ?? "" });
     const ages = form.has("age_min") ? Ages.parse({ age_min: form.get("age_min"), age_max: form.get("age_max") }) : null;
+    const interests = form.has("interests") ? Interests.parse(JSON.parse(String(form.get("interests")))) : [];
     await needBasics(ctx);
     const [last, busy] = await Promise.all([
       ctx.supabase.from("ad_plans").select("age_min, age_max").eq("brand_id", ctx.brand.id).order("created_at", { ascending: false }).limit(1).returns<Pick<AdPlan, "age_min" | "age_max">[]>(),
@@ -179,7 +183,7 @@ export async function suggestAds(_prev: ActionResult, form: FormData): Promise<A
     fail(last.error ?? busy.error);
     if (busy.data?.length) id = busy.data[0]!.id;
     else {
-      const { data, error } = await ctx.supabase.from("ad_plans").insert({ ...v, ...(ages ?? last.data?.[0]), kind: "ads", brand_id: ctx.brand.id, running: "ideas" }).select("id").single<{ id: string }>();
+      const { data, error } = await ctx.supabase.from("ad_plans").insert({ ...v, ...(ages ?? last.data?.[0]), interests, kind: "ads", brand_id: ctx.brand.id, running: "ideas" }).select("id").single<{ id: string }>();
       fail(error);
       id = data!.id;
       await audit(ctx, "ads_suggested", id);
@@ -223,10 +227,12 @@ export async function pickAds(_prev: ActionResult, form: FormData): Promise<Acti
     if (chosen.length > MAX_PICKED) throw new Error(`Tick at most ${MAX_PICKED} ads: more can't be tested in one ad set.`);
     const v = Campaign.parse(Object.fromEntries(["age_min", "age_max", "daily_budget", "currency", "days", "app_store_url", "ad_account_id"].map((k) => [k, form.get(k) ?? ""])));
     const draft = await refuseIfLocked(ctx, id);
-    const plan = await ctx.supabase.from("ad_plans").select("ideas").eq("id", id).eq("brand_id", ctx.brand.id).eq("kind", "ads").maybeSingle<Pick<AdPlan, "ideas">>();
+    const plan = await ctx.supabase.from("ad_plans").select("ideas, interests").eq("id", id).eq("brand_id", ctx.brand.id).eq("kind", "ads").maybeSingle<Pick<AdPlan, "ideas" | "interests">>();
     fail(plan.error);
     if (!chosen.every((n) => plan.data?.ideas?.some((i) => i.n === n))) throw new Error("One of these ads no longer exists. Reload the page.");
-    fail((await ctx.supabase.from("ad_plans").update({ ...v, picked: chosen }).eq("id", id).eq("brand_id", ctx.brand.id)).error);
+    const ticked = form.getAll("interest").map(String);
+    const interests = (plan.data?.interests ?? []).map(({ id, name, low, high }) => ({ id, name, low, high, ...(ticked.includes(id) ? {} : { off: true }) }));
+    fail((await ctx.supabase.from("ad_plans").update({ ...v, picked: chosen, interests }).eq("id", id).eq("brand_id", ctx.brand.id)).error);
     // A setup checked before this has the old ads and budget in it.
     if (draft) fail((await ctx.supabase.rpc("check_ad_draft", { p_plan_id: id, p_start_on: draft.start_on })).error);
     await audit(ctx, "ads_picked", id, { ads: chosen });

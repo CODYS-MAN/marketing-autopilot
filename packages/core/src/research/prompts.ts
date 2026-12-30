@@ -68,6 +68,12 @@ export type PainResearch = z.infer<typeof PainResearchSchema>;
 /** Ignores case, spacing and which kind of quote marks or dashes were used. */
 const plain = (s: string) => s.toLowerCase().replace(/[‘’`´]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
 
+/** The quote, if it really stands in the text; otherwise null. */
+export function quoteFrom(text: string, quote: string): string | null {
+  const q = quote.replace(/\s+/g, " ").trim().replace(/^["“'‘]+|["”'’]+$/g, "").slice(0, 300);
+  return plain(q).length >= 15 && plain(text.replace(/[<>]/g, " ")).includes(plain(q)) ? q : null;
+}
+
 export type NewSuggestion = Pick<ResearchSuggestion, "pain" | "fit" | "audience_id" | "mentions" | "evidence">;
 
 /**
@@ -84,8 +90,8 @@ export function checkedSuggestions(answer: PainResearch, o: { audiences: { id: s
     const quotes: ReviewEvidence[] = [];
     for (const q of p.quotes) {
       const r = o.reviews[q.review - 1];
-      const text = q.text.replace(/\s+/g, " ").trim().replace(/^["“'‘]+|["”'’]+$/g, "").slice(0, 300);
-      if (!r || quoted.has(q.review) || plain(text).length < 15 || !plain(reviewText(r).replace(/[<>]/g, " ")).includes(plain(text))) continue;
+      const text = r && quoteFrom(reviewText(r), q.text);
+      if (!r || !text || quoted.has(q.review)) continue;
       quoted.add(q.review);
       quotes.push({ kind: "review", app: r.app, country: r.country, rating: r.rating, date: r.date, quote: text });
     }

@@ -56,6 +56,6 @@ export const ReachNotes = () => (
   <ul className="list-disc space-y-1 pl-5 text-xs text-zinc-500">
     <li>Most companies leave their choice wide and let Meta find the people who react. So who the ads reached says more than what they chose.</li>
     <li>The numbers are Meta&rsquo;s estimates for the EU, the UK and Brazil in the past year, added up over all ads. One person can count more than once.</li>
-    <li>Meta doesn&rsquo;t show which interests or customer lists they picked, or what results they got.</li>
+    <li>Meta doesn&rsquo;t show anybody which interests or customer lists a competitor picked, or what results it got.</li>
   </ul>
 );

@@ -3,6 +3,8 @@ export * from "./messages";
 export * from "./analysis";
 export * from "./scripts";
 export * from "./ideas";
+export * from "./users";
+export * from "./interests";
 export * from "./audiences";
 export * from "./draft";
 export * from "./inputs";

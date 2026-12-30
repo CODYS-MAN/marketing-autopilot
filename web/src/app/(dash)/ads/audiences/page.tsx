@@ -1,4 +1,4 @@
-import { type AdMessage, type AdPlan, agesWords, type AudienceIdea, type AudienceIdeasRow, AUDIENCE_BASIS, competitorAudiences, type CompetitorReachRow, type CompetitorTargetingRow, sawFor } from "@ma/core";
+import { type AdMessage, type AdPlan, agesWords, type AppUsers, type AudienceIdea, type AudienceIdeasRow, AUDIENCE_BASIS, competitorAudiences, type CompetitorReachRow, type CompetitorTargetingRow, sawFor, shortName, sizeWords, USER_KINDS } from "@ma/core";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -59,11 +59,12 @@ export default async function AdsAudiencesPage() {
         )}
         {known.length > 0 && !result && (
           <div className="space-y-2 border-t border-zinc-100 pt-4 text-sm">
-            <h3 className="font-medium">Who their ads speak to</h3>
-            {running ? <Working className="text-zinc-600">Reading the text of their ads</Working>
-              : <p className="text-zinc-600">Not known yet: Claude hasn&rsquo;t read the text of their ads. Click <span className="font-medium">Suggest audiences</span> below, and this fills in too.</p>}
+            <h3 className="font-medium">Who their users are</h3>
+            {running ? <Working className="text-zinc-600">Reading App Store reviews and the text of the ads</Working>
+              : <p className="text-zinc-600">Not known yet. Click <span className="font-medium">Suggest audiences</span> below: Claude then reads what users say about themselves in App Store reviews, and whom the ads speak to.</p>}
           </div>
         )}
+        {result?.users && <Users users={result.users} silent={(competitors.data ?? []).filter((c) => !result.users!.some((u) => u.competitor_id === c.id && u.traits.length > 0)).map((c) => shortName(c.name))} />}
         {result && result.speaks_to.length > 0 && (
           <div className="space-y-2 border-t border-zinc-100 pt-4 text-sm">
             <h3 className="font-medium">Who their ads speak to</h3>
@@ -89,11 +90,11 @@ export default async function AdsAudiencesPage() {
       <section className="card space-y-3">
         <div>
           <h2 className="font-semibold">Audiences for your ads</h2>
-          <p className="max-w-3xl text-sm text-zinc-500">Claude compares who competitors speak to with what {brand.name} does, and suggests who your ads could be for.</p>
+          <p className="max-w-3xl text-sm text-zinc-500">Claude compares who uses similar apps with what {brand.name} does. It suggests who your ads could be for, and which interests to choose for them in Meta.</p>
         </div>
         {!brand.product_facts.trim() ? <p className="text-sm">First describe your product in the <Link href="/brand" className="underline">brand kit</Link>.</p>
           : known.length === 0 && !result ? <p className="text-sm text-zinc-600">This needs the ads of at least one competitor.</p>
-          : running ? <Working className="text-sm text-zinc-600">Reading the ads and choosing audiences. This takes about a minute.</Working>
+          : running ? <Working className="text-sm text-zinc-600">Reading reviews and ads, then choosing audiences and interests. This takes about two minutes.</Working>
           : (
             <>
               {old && <p className="text-sm text-zinc-600">{reading ? "Wait until their ads have been read" : <>First click <span className="font-medium">Read their ads again</span> above</>}, so the suggestions can use the ages too.</p>}
@@ -102,12 +103,13 @@ export default async function AdsAudiencesPage() {
           )}
         {!running && ideas.data?.last_error && <p className="rounded-md bg-red-50 p-3 text-sm text-red-800">That didn&rsquo;t work: {ideas.data.last_error}</p>}
         {result?.summary && <p className="max-w-3xl text-sm">{result.summary}</p>}
+        {result?.interests_note && <p className="max-w-3xl text-sm text-zinc-600">No interests this time. {result.interests_note}</p>}
       </section>
 
       {result && (
         <ol className="space-y-4">
           {result.audiences.map((a) => (
-            <Suggestion key={a.n} a={a} messages={result.messages} added={names.has(a.name)}>
+            <Suggestion key={a.n} a={a} messages={result.messages} users={result.users ?? []} added={names.has(a.name)}>
               <AdsForAudienceForm a={a} market={market} countries={planCountries()} />
             </Suggestion>
           ))}
@@ -118,8 +120,46 @@ export default async function AdsAudiencesPage() {
   );
 }
 
-function Suggestion({ a, messages, added, children }: { a: AudienceIdea; messages: AdMessage[]; added: boolean; children: React.ReactNode }) {
+/** What reviewers say about themselves, app by app. */
+function Users({ users, silent }: { users: AppUsers[]; silent: string[] }) {
+  const known = users.filter((u) => u.traits.length > 0);
+  return (
+    <div className="space-y-4 border-t border-zinc-100 pt-4 text-sm">
+      <h3 className="font-medium">Who their users are</h3>
+      {known.map((u) => (
+        <div key={u.app} className="space-y-2">
+          <h4 className="font-medium">{u.app} <span className="font-normal text-zinc-500">{u.reviews} App Store reviews read</span></h4>
+          <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
+            {(Object.keys(USER_KINDS) as (keyof typeof USER_KINDS)[]).map((kind) => {
+              const traits = u.traits.filter((t) => t.kind === kind);
+              return traits.length > 0 && (
+                <div key={kind}>
+                  <dt className="text-xs font-medium text-zinc-500">{USER_KINDS[kind]}</dt>
+                  <dd>
+                    <ul className="mt-1 space-y-2">
+                      {traits.map((t) => (
+                        <li key={t.n}>
+                          {t.what.charAt(0).toUpperCase() + t.what.slice(1)} <span className="whitespace-nowrap text-xs text-zinc-500">{t.reviews} reviews</span>
+                          <p className="text-xs text-zinc-500">&ldquo;{t.quote}&rdquo;</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </div>
+      ))}
+      {silent.length > 0 && <p className="text-zinc-600">Too few reviews to say who uses {new Intl.ListFormat("en", { type: "disjunction" }).format(silent)}.</p>}
+      <p className="help">From public reviews in the US, the UK, Canada and Australia of the last three years. Few people write reviews, so take this as a hint, not as a share of all users.</p>
+    </div>
+  );
+}
+
+function Suggestion({ a, messages, users, added, children }: { a: AudienceIdea; messages: AdMessage[]; users: AppUsers[]; added: boolean; children: React.ReactNode }) {
   const saw = sawFor(a.messages, messages);
+  const say = users.flatMap((u) => u.traits.filter((t) => a.users?.includes(t.n)).map((t) => ({ ...t, app: u.app })));
   return (
     <li className="card space-y-3 text-sm">
       <div className="space-y-1">
@@ -134,8 +174,30 @@ function Suggestion({ a, messages, added, children }: { a: AudienceIdea; message
         <div className="space-y-3">
           <div><dt className="text-xs font-medium text-zinc-500">What to tell them</dt><dd className="mt-0.5">{a.message}</dd></div>
           <div><dt className="text-xs font-medium text-zinc-500">Why it fits</dt><dd className="mt-0.5">{a.why_us}</dd></div>
+          {a.interests && a.interests.length > 0 && (
+            <div>
+              <dt className="text-xs font-medium text-zinc-500">Interests to choose in Meta</dt>
+              <dd className="mt-1">
+                <ul className="flex flex-wrap gap-1.5">
+                  {a.interests.map((i) => <li key={i.id} className="rounded-full border border-zinc-200 px-2.5 py-0.5">{i.name} <span className="text-xs text-zinc-500">{sizeWords(i)}</span></li>)}
+                </ul>
+                <p className="help">Names from Meta&rsquo;s own list, with its guess of how many people that is worldwide.</p>
+              </dd>
+            </div>
+          )}
         </div>
-        <div>
+        <div className="space-y-3">
+          {say.length > 0 && (
+            <div>
+              <dt className="text-xs font-medium text-zinc-500">What users of similar apps say about themselves</dt>
+              <dd className="mt-0.5">
+                <ul className="space-y-1">
+                  {say.map((t) => <li key={t.n}>{t.what.charAt(0).toUpperCase() + t.what.slice(1)} <span className="text-xs text-zinc-500">{t.app}, {t.reviews} reviews</span></li>)}
+                </ul>
+              </dd>
+            </div>
+          )}
+          <div>
           <dt className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-500">What competitors&rsquo; ads suggest <span className={`rounded-full px-2 py-0.5 ${CONFIDENCE[a.signal]}`}>{a.basis === "gap" ? AUDIENCE_BASIS.gap : `${AUDIENCE_BASIS[a.basis]}, signals ${a.signal}`}</span></dt>
           <dd className="mt-0.5 space-y-1">
             {a.evidence && <p>{a.evidence}</p>}
@@ -144,6 +206,7 @@ function Suggestion({ a, messages, added, children }: { a: AudienceIdea; message
             </ul>
             {a.reached.length > 0 && <p className="text-xs text-zinc-600">Of the adults their ads reached, this many are {agesWords(a.age_min, a.age_max)}: {a.reached.map((r) => `${r.competitor} ${Math.round(r.share * 100)}%`).join(", ")}.</p>}
           </dd>
+          </div>
         </div>
       </dl>
       {a.issues.length > 0 && <ul className="list-disc rounded-md bg-amber-50 p-3 pl-7 text-amber-900">{a.issues.map((i) => <li key={i}>{i}</li>)}</ul>}

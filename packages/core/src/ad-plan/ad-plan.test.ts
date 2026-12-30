@@ -180,7 +180,7 @@ describe("scripts", () => {
 });
 
 const plan: AdPlan = {
-  id: "0f8fad5b-d9cb-469f-a165-70867728950e", brand_id: "b", kind: "campaigns", ideas: null, picked: null, market: "US", audience: "Students", age_min: 18, age_max: 24, daily_budget: 20, currency: "USD", days: 5, app_store_url: "https://apps.apple.com/us/app/flashblock/id6400000000",
+  id: "0f8fad5b-d9cb-469f-a165-70867728950e", brand_id: "b", kind: "campaigns", ideas: null, picked: null, interests: [], market: "US", audience: "Students", age_min: 18, age_max: 24, daily_budget: 20, currency: "USD", days: 5, app_store_url: "https://apps.apple.com/us/app/flashblock/id6400000000",
   ad_account_id: "123456789", earlier_results: "", notes: "", running: null, last_error: null, analysis: checkedAnalysis(answer(), context), analysed_at: null, chosen: 1,
   scripts: checkedScripts(scriptsAnswer(), { ...rules, campaign: 1, campaign_name: "Five more" }), created_at: "2026-12-29T00:00:00Z",
 };
@@ -218,7 +218,17 @@ describe("the draft", () => {
     const s = adSetParams(setup, 1, "99");
     expect(c).toMatchObject({ status: "PAUSED", objective: "OUTCOME_APP_PROMOTION", is_skadnetwork_attribution: true, special_ad_categories: [], promoted_object: { application_id: "555" } });
     expect(s).toMatchObject({ status: "PAUSED", campaign_id: "99", lifetime_budget: 5000, optimization_goal: "APP_INSTALLS", targeting: { age_min: 18, age_max: 24, geo_locations: { countries: ["US"] }, user_os: ["iOS_ver_17.0_and_above"], targeting_automation: { advantage_audience: 0 } } });
+    expect(s.targeting).not.toHaveProperty("flexible_spec");
     expect(JSON.stringify([c, s])).not.toContain("ACTIVE");
+  });
+  it("asks for any of the interests a person left ticked", () => {
+    const interests = [{ id: "6003", name: "Medical school", low: 1, high: 2 }, { id: "6004", name: "Pop music", low: 1, high: 2, off: true }, { id: "6005", name: "Productivity", low: 1, high: 2 }];
+    const setup = check(facts(), { plan: { ...plan, interests } }).setup!;
+    expect(adSetParams(setup, 0, "99").targeting).toMatchObject({ flexible_spec: [{ interests: [{ id: "6003", name: "Medical school" }, { id: "6005", name: "Productivity" }] }], targeting_automation: { advantage_audience: 0 } });
+    const rows = setupRows({ ...setup, days: 5 });
+    expect(rows.find((r) => r.label === "Interests")!.value).toBe("Medical school, Productivity");
+    expect(rows.find((r) => r.label === "Audience")!.value).toContain("at least one of the interests");
+    expect(check(facts()).setup).not.toHaveProperty("interests");
   });
   it("never splits into more than there is", () => {
     expect(splitBudget(100, "USD", [34, 33, 33]).reduce((a, b) => a + b, 0)).toBe(100);

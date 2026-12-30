@@ -29,7 +29,7 @@ export interface ResearchDeps {
 }
 
 /** More would make a run slow, and each app's share of the reviews small. */
-const MAX_APPS = 15;
+export const MAX_APPS = 15;
 const KNOWN_PAINS = 200;
 
 const must = <T>(r: { data: T | null; error: { message: string } | null }, what: string): T => {
@@ -37,7 +37,8 @@ const must = <T>(r: { data: T | null; error: { message: string } | null }, what:
   return r.data as T;
 };
 
-type Competitor = { id: string; name: string; ads_competitor_identities: { kind: string; external_id: string; status: string }[]; ads_competitor_summaries: { angles: AdPattern[] }[] };
+export type StoreCompetitor = { id: string; name: string; ads_competitor_identities: { kind: string; external_id: string; status: string }[] };
+type Competitor = StoreCompetitor & { ads_competitor_summaries: { angles: AdPattern[] }[] };
 
 export async function handleResearchPainPoints(deps: ResearchDeps, { brand_id }: { brand_id: string }): Promise<void> {
   const { db } = deps;
@@ -92,7 +93,7 @@ export async function handleResearchPainPoints(deps: ResearchDeps, { brand_id }:
 }
 
 /** Looks up competitors that have no App Store app yet. One that isn't found is tried again next time. */
-async function findApps(deps: ResearchDeps, brand: Brand, competitors: Competitor[]) {
+export async function findApps(deps: Pick<ResearchDeps, "db" | "store">, brand: Brand, competitors: StoreCompetitor[]) {
   const { db } = deps;
   const known = must(await db.from("research_apps").select("app_id, competitor_id").eq("brand_id", brand.id).returns<Pick<ResearchApp, "app_id" | "competitor_id">[]>(), "research_apps") ?? [];
   const own = brand.app_store_url ? parseAppStoreLink(brand.app_store_url)?.app_id : undefined;
@@ -117,13 +118,13 @@ async function findApps(deps: ResearchDeps, brand: Brand, competitors: Competito
 }
 
 /** One app after the other, to go easy on Apple. An app Apple won't answer for is skipped, unless it's all of them. */
-async function readReviews(deps: ResearchDeps, apps: ResearchApp[]): Promise<{ name: string; reviews: StoreReview[] }[]> {
-  const out: { name: string; reviews: StoreReview[] }[] = [];
+export async function readReviews(deps: Pick<ResearchDeps, "db" | "store" | "now">, apps: ResearchApp[]): Promise<{ app_id: string; name: string; reviews: StoreReview[] }[]> {
+  const out: { app_id: string; name: string; reviews: StoreReview[] }[] = [];
   let failure: Error | null = null;
   for (const app of apps) {
     try {
       const reviews = await deps.store.reviews(app.app_id);
-      out.push({ name: shortName(app.name), reviews });
+      out.push({ app_id: app.app_id, name: shortName(app.name), reviews });
       must(await deps.db.from("research_apps").update({ reviews_read: reviews.length, last_read_at: (deps.now?.() ?? new Date()).toISOString() }).eq("id", app.id).select("id"), "research_apps");
     } catch (e) {
       failure = e as Error;

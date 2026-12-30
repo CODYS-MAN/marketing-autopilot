@@ -38,6 +38,8 @@ export interface AdPlan extends Omit<AdPlanInput, keyof PlanMoney> {
   ideas: AdIdea[] | null;
   /** Numbers of the ideas that go into the campaign. */
   picked: number[] | null;
+  /** From the suggested audience it was started with. */
+  interests: Interest[];
   created_at: string;
 }
 
@@ -239,6 +241,43 @@ export const AUDIENCE_BASIS: Record<IdeaBasis, string> = {
   gap: "No ad we read speaks to them",
 };
 
+/** What reviewers say about themselves. */
+export const USER_KINDS = { who: "Who they are", into: "What they're into", wants: "What they want", pull: "What gets in their way" } as const;
+export interface UserTrait {
+  n: number;
+  kind: keyof typeof USER_KINDS;
+  what: string;
+  /** How many of the reviews read say so. */
+  reviews: number;
+  /** Word for word from one of them. */
+  quote: string;
+  country: string;
+  /** YYYY-MM-DD */
+  date: string;
+}
+
+/** The people who review one app. */
+export interface AppUsers {
+  /** null for an app somebody added by its link. */
+  competitor_id: string | null;
+  app: string;
+  /** Reviews read, chosen for what they say about the writer: a count, never a share of all users. */
+  reviews: number;
+  traits: UserTrait[];
+}
+
+/** An interest that exists in Meta's list. */
+export interface Interest {
+  /** 64-bit, so never a number. */
+  id: string;
+  name: string;
+  /** People worldwide, by Meta's guess. */
+  low: number | null;
+  high: number | null;
+  /** A person decided against it. */
+  off?: boolean;
+}
+
 export interface AudienceIdea {
   n: number;
   name: string;
@@ -252,6 +291,9 @@ export interface AudienceIdea {
   basis: IdeaBasis;
   signal: Confidence;
   messages: number[];
+  /** Numbers of the user traits behind it. This and interests are missing in lists from before 31 December 2026. */
+  users?: number[];
+  interests?: Interest[];
   /** Of the adults each competitor's ads reached, the share in these ages. */
   reached: { competitor_id: string; competitor: string; share: number }[];
   /** Name of the audience of ours it makes sharper. */
@@ -262,7 +304,10 @@ export interface AudienceIdea {
 export interface AudienceIdeas {
   summary: string;
   speaks_to: SpeaksTo[];
+  users?: AppUsers[];
   audiences: AudienceIdea[];
+  /** Why there are no interests, if there are none. */
+  interests_note?: string | null;
   /** Only those somebody above points to. */
   messages: AdMessage[];
   read: { competitors: number; messages: number };

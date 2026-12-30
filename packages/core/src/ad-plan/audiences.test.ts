@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { competitorAudiences } from "../ads/audience";
 import type { AgeReach } from "../ads/types";
-import { type AudienceIdeasAnswer, audiencesIssues, type AudiencesContext, audiencesRequest, audiencesSystem, audienceText, checkedAudiences } from "./audiences";
+import { type AudienceIdeasAnswer, audiencesIssues, type AudiencesContext, audiencesRequest, audiencesSystem, audienceText, checkedAudiences, termsOf } from "./audiences";
 import { groupMessages, type PlanAd } from "./messages";
 
 const brand = { name: "Flashblock", product_facts: "Flashcards that unlock apps.", voice: "", banned_claims: ["free"], cta: "Get Flashblock" };
@@ -22,11 +22,12 @@ const context: AudiencesContext = {
     { ...row("quiz"), age: "13-17", ...people(500) }, { ...row("quiz"), age: "18-24", ...people(400) }, { ...row("quiz"), age: "35-44", ...people(100) },
   ]),
   ours: [{ name: "Students", description: "At university", pains: ["I scroll before I study"] }],
+  users: [{ competitor_id: "quiz", app: "Quizlet", reviews: 40, traits: [1, 2].map((n) => ({ n, kind: "who" as const, what: n === 1 ? "Teachers" : "Nursing students", reviews: 5, quote: "As a nursing student", country: "us", date: "2026-11-01" })) }],
 };
 const no = (text: string) => context.messages.find((m) => m.text.startsWith(text))!.n;
 const [five, work, exam] = [no("Five"), no("Work"), no("Pass")];
 const audience = (o: Partial<AudienceIdeasAnswer["audiences"][number]> = {}): AudienceIdeasAnswer["audiences"][number] => ({
-  name: "Exam season students", who: "Students a month before exams", age_from: "18", age_to: "24", message: "Learn first, then scroll", why_us: "Cards unlock apps", basis: "same", evidence: "Suggests exams matter", messages: [exam], ours: "students ", ...o,
+  name: "Exam season students", who: "Students a month before exams", age_from: "18", age_to: "24", message: "Learn first, then scroll", why_us: "Cards unlock apps", basis: "same", evidence: "Suggests exams matter", messages: [exam], users: [2, 9], interests: ["Medical school"], ours: "students ", ...o,
 });
 const answer = (o: Partial<AudienceIdeasAnswer> = {}): AudienceIdeasAnswer => ({
   summary: "Start with students.", speaks_to: [{ competitor: 1, groups: [{ who: "People in bed", messages: [five] }] }, { competitor: 2, groups: [{ who: "Students", messages: [exam] }] }],
@@ -39,6 +40,8 @@ describe("suggested audiences", () => {
     expect(text).toContain("1. Opal: chose ages: 18 and older; chose gender: everyone; reached: 75% aged 25 to 34, 100% women");
     expect(text).toContain("- Students: At university They struggle with: I scroll before I study");
     expect(audiencesSystem(brand)).toContain("Adults only");
+    expect(text).toContain("2. Who they are: Nursing students (5 reviews)");
+    expect(audiencesRequest({ ...context, users: [] })).toContain("(no reviews that say anything)");
   });
   it("accepts a sound answer and counts the shares itself", () => {
     expect(audiencesIssues(answer(), context)).toEqual([]);
@@ -48,6 +51,9 @@ describe("suggested audiences", () => {
     expect(r.audiences[0]!.reached.map((x) => [x.competitor, x.share])).toEqual([["Opal", 0.25], ["Quizlet", 0.8]]);
     expect(r.audiences[2]!.reached).toEqual([]);
     expect(r.audiences[2]!.signal).toBe("low");
+    expect(r.audiences[0]!.users).toEqual([2]);
+    expect(r.users).toEqual(context.users);
+    expect(termsOf(answer(), r.audiences)[0]).toEqual({ n: 1, name: "Exam season students", who: "Students a month before exams", terms: ["Medical school"] });
     // Only what is cited is kept, and the numbers still point to it.
     expect(r.messages).toHaveLength(2);
     expect(r.messages[r.audiences[1]!.messages[0]! - 1]!.text).toContain("Five");

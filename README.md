@@ -103,12 +103,15 @@ The **Ads** page collects competitors and the ads they show, and turns them into
 
 ### Audiences of ads
 
-**Ads → Audiences** answers two questions. The code is in `packages/core/src/ads/audience.ts` (counting) and `packages/core/src/ad-plan/audiences.ts` (Claude).
+**Ads → Audiences** answers three questions. The code is in `packages/core/src/ads/audience.ts` (counting) and in `users.ts`, `audiences.ts` and `interests.ts` of `packages/core/src/ad-plan/` (Claude).
 
 1. **Who competitors target.** The Meta Ad Library gives the ages, gender and places a company chose, and the people its ads reached by age and gender (EU, UK and Brazil only). Each refresh saves them with the ad (`ads_library_ads.targeting` and `reach_by_age`), and two views add them up per competitor. Most companies leave their choice wide, so whom the ads reached says more. Interests, customer lists and results aren't public.
-2. **Suggest audiences** (`ads_suggest_audiences`): Claude reads the words of the ads, says whom each competitor speaks to, and suggests three or four audiences for our own ads. No web search. Only adults, never chosen by gender or anything private. Code checks that every reading points to an ad of that competitor, caps the strength as for suggested ads, and counts which share of the adults each competitor reached is in the suggested ages. One list per workspace in `ads_audience_ideas`; a new one replaces it.
+2. **Who their users are.** Part of the `ads_suggest_audiences` job: it reads the App Store reviews of competitors (the same apps as pain points from reviews), those that say something about the writer first, and Claude collects who the writers are, what they're into, what they want and what gets in their way. Code keeps a finding only if at least two reviews of that app show it and a quote really stands in one of them, and drops private matters such as health or religion. Reviews themselves aren't stored. Without reviews the job goes on with the ads alone.
+3. **Suggest audiences** (the same job): Claude reads the words of the ads, says whom each competitor speaks to, and suggests three or four audiences for our own ads. No web search. Only adults, never chosen by gender or anything private. Code checks that every reading points to an ad of that competitor, caps the strength as for suggested ads, and counts which share of the adults each competitor reached is in the suggested ages. One list per workspace in `ads_audience_ideas`; a new one replaces it.
 
-**Suggest ads for them** starts a list of ads with that audience and its ages. **Add to your audiences** copies it to the Audiences page, where posts take their topics from.
+   Each audience comes with interests for Meta Ads Manager. Claude proposes words, code looks them up in Meta's own list (`search?type=adinterest`, any connected Meta login), and Claude picks from what was found. Interests of more than 200 million people are left out: any one of the chosen interests is enough for Meta, so a huge one makes the others pointless.
+
+**Suggest ads for them** starts a list of ads with that audience, its ages and its interests (`ad_plans.interests`). They can be unticked before the campaign's setup is shown, and a draft in Meta Ads uses those that are left. **Add to your audiences** copies it to the Audiences page, where posts take their topics from.
 
 Every workspace shares one Claude key, so `ADS_PLAN_RUNS_PER_DAY` limits the runs of each, audiences included.
 

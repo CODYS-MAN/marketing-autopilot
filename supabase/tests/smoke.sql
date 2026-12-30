@@ -405,7 +405,8 @@ select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_plan'),
 insert into ad_plans (brand_id, kind, market, audience, running) select v, 'ads', 'US', 'Students', 'ideas' from ids where k = 'brand';
 insert into ids select 'ad_list', id from ad_plans where kind = 'ads';
 insert into jobs (type, payload) select 'ads_plan_ideas', jsonb_build_object('brand_id', b.v, 'plan_id', p.v) from ids b, ids p where b.k = 'brand' and p.k = 'ad_list';
-update ad_plans set picked = '{1,2}', daily_budget = 20, currency = 'USD', days = 5 where kind = 'ads';
+update ad_plans set picked = '{1,2}', daily_budget = 20, currency = 'USD', days = 5, interests = '[{"id": "6003", "name": "Medical school"}]' where kind = 'ads';
+select pg_temp.expect_error($$update ad_plans set interests = '{}' where kind = 'ads'$$, 'interests are a list');
 select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_list'), '2027-01-04'), 'no draft of ads that nobody has written');
 select pg_temp.expect_error($$update ad_plans set picked = '{}' where kind = 'ads'$$, 'a campaign needs at least one ad');
 insert into ads_audience_ideas (brand_id, running) select v, true from ids where k = 'brand'
@@ -500,7 +501,7 @@ insert into expected_grants values
   ('ad_plans.age_min', 'INSERT,UPDATE'), ('ad_plans.app_store_url', 'INSERT,UPDATE'), ('ad_plans.audience', 'INSERT,UPDATE'),
   ('ad_plans.brand_id', 'INSERT'), ('ad_plans.chosen', 'UPDATE'), ('ad_plans.currency', 'INSERT,UPDATE'),
   ('ad_plans.daily_budget', 'INSERT,UPDATE'), ('ad_plans.days', 'INSERT,UPDATE'), ('ad_plans.earlier_results', 'INSERT,UPDATE'),
-  ('ad_plans.kind', 'INSERT'), ('ad_plans.last_error', 'UPDATE'), ('ad_plans.market', 'INSERT,UPDATE'), ('ad_plans.notes', 'INSERT,UPDATE'),
+  ('ad_plans.interests', 'INSERT,UPDATE'), ('ad_plans.kind', 'INSERT'), ('ad_plans.last_error', 'UPDATE'), ('ad_plans.market', 'INSERT,UPDATE'), ('ad_plans.notes', 'INSERT,UPDATE'),
   ('ad_plans.picked', 'UPDATE'), ('ad_plans.running', 'INSERT,UPDATE'),
   ('ads_competitor_counts', 'SELECT'), ('ads_competitor_countries', 'SELECT'), ('ads_competitor_reach', 'SELECT'), ('ads_competitor_targeting', 'SELECT'),
   ('ads_audience_ideas', 'SELECT'), ('ads_audience_ideas.brand_id', 'INSERT,UPDATE'), ('ads_audience_ideas.running', 'INSERT,UPDATE'),

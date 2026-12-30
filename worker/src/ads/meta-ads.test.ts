@@ -37,6 +37,13 @@ describe("Meta Marketing API", () => {
     expect((init.body as URLSearchParams).get("execution_options")).toBe('["validate_only"]');
     expect(init.headers).not.toHaveProperty("X-Client-Idempotent-Key");
   });
+  it("searches Meta's interests", async () => {
+    const m = api(() => ({ body: { data: [{ id: "6003", name: "Medical school", audience_size_lower_bound: 30, audience_size_upper_bound: 36 }, { id: "6004", name: "New", audience_size_lower_bound: -1 }, { id: "6005" }] } }));
+    expect(await m.api.interests("Medical & school")).toEqual([{ id: "6003", name: "Medical school", low: 30, high: 36 }, { id: "6004", name: "New", low: null, high: null }]);
+    const url = new URL(String(m.fetch.mock.calls[0]![0]));
+    expect([url.pathname, url.searchParams.get("type"), url.searchParams.get("q")]).toEqual(["/v27.0/search", "adinterest", "Medical & school"]);
+    expect(url.toString()).not.toContain(TOKEN);
+  });
   it("refuses every other status before anything is sent", async () => {
     const m = api(() => ({ body: { id: "9" } }));
     const active = { ...campaignParams(setup), status: "ACTIVE" } as never;

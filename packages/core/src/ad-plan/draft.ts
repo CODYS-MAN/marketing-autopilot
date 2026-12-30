@@ -1,6 +1,7 @@
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { parseAppStoreLink } from "../research/app-store";
 import { pickedIdeas } from "./ideas";
+import { usedInterests } from "./interests";
 import { type AdPlan, hasMoney, planBudget, type PlanScripts } from "./types";
 
 /** Step 4: the setup of one paused campaign for iPhone app installs, and what is sent to Meta for it. */
@@ -30,6 +31,8 @@ export interface AdSetup {
   age_min: number;
   age_max: number;
   min_ios: string;
+  /** Shown only to people with at least one of these. Missing = no such limit. */
+  interests?: { id: string; name: string }[];
   /** Only for the EU: who pays for the ads, and for whom they are. */
   payer: { payor: string; beneficiary: string } | null;
   /** The texts next to the videos, to add with them. Not sent to Meta. A plan with campaigns has one, without a title. */
@@ -96,7 +99,7 @@ export function planContent(plan: AdPlan): { name: string; ad_sets: { name: stri
 
 export const campaignName = (brand: string, c: { name: string }, plan: Pick<AdPlan, "market" | "id">) => `${brand} | ${c.name} | ${plan.market} | ${plan.id.slice(0, 8)}`.slice(0, 200);
 
-export type HandSetup = Pick<AdSetup, "campaign" | "currency" | "total_budget" | "ad_sets" | "country" | "age_min" | "age_max" | "ads" | "link"> & Partial<Pick<AdSetup, "account" | "app" | "start_time" | "end_time" | "payer" | "min_ios">> & { days: number };
+export type HandSetup = Pick<AdSetup, "campaign" | "currency" | "total_budget" | "ad_sets" | "country" | "age_min" | "age_max" | "interests" | "ads" | "link"> & Partial<Pick<AdSetup, "account" | "app" | "start_time" | "end_time" | "payer" | "min_ios">> & { days: number };
 
 /** The part of the setup that is known without asking Meta. Null while the plan has no ads or no budget. */
 export function setupFromPlan({ brand, plan }: { brand: string; plan: AdPlan }): HandSetup | null {
@@ -104,6 +107,7 @@ export function setupFromPlan({ brand, plan }: { brand: string; plan: AdPlan }):
   if (!content || !hasMoney(plan)) return null;
   const total = planBudget(plan);
   const budgets = splitBudget(total, plan.currency, content.ad_sets.map((s) => s.share));
+  const interests = usedInterests(plan.interests).map(({ id, name }) => ({ id, name }));
   return {
     campaign: campaignName(brand, content, plan),
     currency: plan.currency,
@@ -112,6 +116,7 @@ export function setupFromPlan({ brand, plan }: { brand: string; plan: AdPlan }):
     country: plan.market,
     age_min: plan.age_min,
     age_max: plan.age_max,
+    ...(interests.length ? { interests } : {}),
     ads: content.ads,
     link: plan.app_store_url ?? "",
     days: plan.days,
@@ -133,7 +138,8 @@ export function setupRows(s: HandSetup | (AdSetup & { days: number })): { label:
     ...s.ad_sets.map((a, i) => ({ label: `Ad set ${i + 1}`, value: `${a.name}: ${money(a.budget)}. ${a.idea}` })),
     { label: "Schedule", value: s.start_time && s.end_time ? `${when(s.start_time)} to ${when(s.end_time)} (${s.account?.timezone ?? "account time"})` : `${s.days} days, with an end date` },
     { label: "Optimise for", value: "App installs, highest volume, no bid cap" },
-    { label: "Audience", value: `${country}, aged ${s.age_min} to ${s.age_max}${s.age_max === 65 ? "+" : ""}, no other limits. Turn Advantage+ audience off, so the ages are kept` },
+    { label: "Audience", value: `${country}, aged ${s.age_min} to ${s.age_max}${s.age_max === 65 ? "+" : ""}, ${s.interests?.length ? `with at least one of the interests below. Turn Advantage+ audience off, so the ages and interests are kept` : "no other limits. Turn Advantage+ audience off, so the ages are kept"}` },
+    ...(s.interests?.length ? [{ label: "Interests", value: s.interests.map((i) => i.name).join(", ") }] : []),
     { label: "Devices", value: `iPhone and iPad, iOS ${s.min_ios ?? "14.0 or your app's minimum"} and newer` },
     { label: "Placements", value: "Advantage+ (Meta chooses)" },
     ...(s.payer ? [{ label: "Payer and beneficiary", value: `${s.payer.payor} / ${s.payer.beneficiary}` }] : needsPayer(s.country) ? [{ label: "Payer and beneficiary", value: "Required in the EU: your company's name" }] : []),
@@ -189,6 +195,8 @@ export function adSetParams(s: AdSetup, index: number, campaignId: string): Meta
       age_min: s.age_min,
       age_max: s.age_max,
       user_os: [`iOS_ver_${s.min_ios}_and_above`],
+      // One entry with several interests: any of them is enough.
+      ...(s.interests?.length ? { flexible_spec: [{ interests: s.interests.map(({ id, name }) => ({ id, name })) }] } : {}),
       targeting_automation: { advantage_audience: 0 },
     },
     ...(s.payer ? { dsa_payor: s.payer.payor, dsa_beneficiary: s.payer.beneficiary } : {}),

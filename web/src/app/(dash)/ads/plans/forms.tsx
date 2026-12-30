@@ -1,5 +1,5 @@
 "use client";
-import { type AdPlan, IDEAS_PER_RUN, MAX_PICKED, PLAN_CURRENCIES, VARIATIONS } from "@ma/core";
+import { type AdPlan, IDEAS_PER_RUN, MAX_PICKED, PLAN_CURRENCIES, sizeWords, VARIATIONS } from "@ma/core";
 import { useActionState } from "react";
 import { keepValues } from "@/components/keep-values";
 import { SubmitButton } from "@/components/submit-button";
@@ -157,6 +157,17 @@ export function PickForm({ plan }: { plan: AdPlan }) {
     <form id={PICK_FORM} action={action} ref={keepValues} className="space-y-4">
       <input type="hidden" name="id" value={plan.id} />
       <CampaignFields plan={plan} />
+      {plan.interests.length > 0 && (
+        <fieldset className="space-y-2">
+          <legend className="label">Only people interested in at least one of these</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            {plan.interests.map((i) => (
+              <label key={i.id} className="flex items-center gap-2"><input type="checkbox" name="interest" value={i.id} defaultChecked={!i.off} /> {i.name} <span className="text-xs text-zinc-500">{sizeWords(i)}</span></label>
+            ))}
+          </div>
+          <p className="help">Untick them all to let Meta show the ads to everybody of these ages.</p>
+        </fieldset>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <SubmitButton className={plan.picked ? "btn" : "btn-primary"} pendingText="Saving…">{plan.picked ? "Save changes" : "Show the setup"}</SubmitButton>
         {r.error || r.ok ? <Result r={r} /> : <p className="text-xs text-zinc-500">Nothing goes to Meta yet. Up to {MAX_PICKED} ads.</p>}

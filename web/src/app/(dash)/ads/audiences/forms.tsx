@@ -13,7 +13,7 @@ export function SuggestAudiencesForm({ again }: { again: boolean }) {
     <form action={action} className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
         <SubmitButton className={again ? "btn" : "btn-primary"} pendingText="Starting…">{again ? "Suggest again" : "Suggest audiences"}</SubmitButton>
-        <p className="text-xs text-zinc-500">Takes about a minute. You can leave the page.{again && " A new list replaces this one."}</p>
+        <p className="text-xs text-zinc-500">Takes about two minutes. You can leave the page.{again && " A new list replaces this one."}</p>
       </div>
       <Failed r={r} />
     </form>
@@ -38,6 +38,7 @@ export function AdsForAudienceForm({ a, market, countries }: { a: AudienceIdea; 
       <input type="hidden" name="audience" value={audienceText(a)} />
       <input type="hidden" name="age_min" value={a.age_min} />
       <input type="hidden" name="age_max" value={a.age_max} />
+      <input type="hidden" name="interests" value={JSON.stringify(a.interests ?? [])} />
       <div className="flex flex-wrap items-center gap-2">
         {market ? <input type="hidden" name="market" value={market} /> : (
           <select name="market" className="input w-auto" defaultValue="" aria-label="Country" required>

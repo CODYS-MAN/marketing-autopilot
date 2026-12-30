@@ -1,4 +1,4 @@
-import type { AccountFacts, MetaParams } from "@ma/core";
+import type { AccountFacts, Interest, MetaParams } from "@ma/core";
 
 /**
  * Meta's Marketing API, as little of it as a paused draft needs.
@@ -35,6 +35,8 @@ export interface CreatedAdSet {
 
 export interface MetaAdsApi {
   facts(accountId: string): Promise<AccountFacts>;
+  /** Searches Meta's list of interests. The login for the ad library (ads_read) is enough. */
+  interests(query: string): Promise<Interest[]>;
   /** Asks Meta to check the parameters without creating anything. */
   validate(accountId: string, what: "campaigns" | "adsets", params: MetaParams): Promise<void>;
   /** The same key never creates a second object (for 7 days). */
@@ -113,6 +115,12 @@ export class HttpMetaAds implements MetaAdsApi {
         install_tracked: x.app_install_tracked ?? null,
       })) ?? null,
     };
+  }
+
+  async interests(query: string): Promise<Interest[]> {
+    const { data } = await this.call<{ data?: { id: string; name?: string; audience_size_lower_bound?: number; audience_size_upper_bound?: number }[] }>("GET", "search", { type: "adinterest", q: query, limit: "8", locale: "en_US" });
+    const size = (n: number | undefined) => (typeof n === "number" && n > 0 ? n : null);
+    return (data ?? []).flatMap((i) => (i.id && i.name ? [{ id: String(i.id), name: i.name, low: size(i.audience_size_lower_bound), high: size(i.audience_size_upper_bound) }] : []));
   }
 
   private guard(params: MetaParams) {
