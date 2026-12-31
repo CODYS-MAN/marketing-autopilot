@@ -56,6 +56,7 @@ export const ReachNotes = () => (
   <ul className="list-disc space-y-1 pl-5 text-xs text-zinc-500">
     <li>Most companies leave their choice wide and let Meta find the people who react. So who the ads reached says more than what they chose.</li>
     <li>The numbers are Meta&rsquo;s estimates for the EU, the UK and Brazil in the past year, added up over all ads. One person can count more than once.</li>
+    <li>The share of women leaves out people whose gender Meta doesn&rsquo;t give. That&rsquo;s nearly everybody aged 13&ndash;17, so this number is about adults.</li>
     <li>Meta doesn&rsquo;t show anybody which interests or customer lists a competitor picked, or what results it got.</li>
   </ul>
 );
