@@ -31,6 +31,8 @@ export function sampleAdLibrary(now: () => Date = () => new Date()): AdLibraryPr
     // Trying the search needs Meta: made-up "top ads" would only mislead.
     searchVideos: async () => ({ ok: true, data: [] }),
     runningAds: async () => ({ ok: true, data: [] }),
+    videosOf: async () => ({ ok: true, data: [] }),
+    videoFrames: async () => ({ ok: true, data: new Map() }),
     listAds: async (pageIds) => ({
       ok: true,
       data: {

@@ -88,7 +88,7 @@ ${HOW}`;
 /** The list builds on one ad of somebody else, the only message in the analysis. */
 export const versionsRequest = (o: IdeasInput & { top: Pick<TopAdRef, "kind" | "seen"> }) => `${material(o)}
 
-Message 1 is the ad of another company that we want to learn from. ${o.top.seen ? `Somebody watched the video and wrote down what happens:
+Message 1 is the ad of another company that we want to learn from. ${o.top.seen ? `This is what happens in the video, in the words of somebody who saw it or saw pictures of it:
 <video>
 ${clean(o.top.seen)}
 </video>` : "Nobody has described the video, so go by its text and don't guess what the pictures show."}

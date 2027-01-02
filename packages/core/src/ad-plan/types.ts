@@ -327,8 +327,21 @@ export interface AudienceIdeasRow {
 // Top ads for an audience (supabase/migrations/20261231000003_ads_top_ads.sql)
 // ---------------------------------------------------------------------------------------------
 
-/** any = every video ad. ai = only those that say they were made with AI. */
+/** any = every video ad. ai = only those of rivals whose video looks made with AI. */
 export type TopKind = "any" | "ai";
+
+/** What a few pictures of a video show. A judgement: no library says how an ad was made. */
+export interface VideoLook {
+  /** ai = the pictures that carry the ad are generated. partly = generated scenes next to filmed ones. */
+  made: "ai" | "partly" | "no" | "unclear";
+  /** A few words, e.g. "Cartoon student in 3D". */
+  style: string;
+  /** What in the pictures shows how it was made. */
+  signs: string;
+  /** What happens, from the first second to the last. */
+  video: string;
+  seconds: number;
+}
 
 export interface TopAd {
   n: number;
@@ -345,10 +358,8 @@ export interface TopAd {
   why: string;
   keep: string;
   change: string;
-  /** says = its text says so. maybe = the words are in its picture or sound, where they may describe the product. */
-  ai: "says" | "maybe" | null;
-  /** Word for word from the ad, or the words that were looked for. */
-  ai_words: string;
+  /** What the app saw in the video. Only for ads made with AI: the others aren't looked at. */
+  look: VideoLook | null;
 }
 
 export interface TopAds {
@@ -356,7 +367,7 @@ export interface TopAds {
   audience: string;
   ads: TopAd[];
   /** Different ads the search went through, and their advertisers. */
-  looked: { ads: number; advertisers: number };
+  looked: { ads: number; advertisers: number; /** Videos whose pictures were looked at, for ads made with AI. */ videos?: number; /** Videos the next search would look at. */ videos_left?: number };
   /** What was searched for. */
   words: string[];
   note: string;

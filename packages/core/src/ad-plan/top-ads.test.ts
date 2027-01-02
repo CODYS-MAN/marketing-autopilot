@@ -16,31 +16,24 @@ const found = (o: Partial<LibraryAd> = {}, phrases = ["study app"]): FoundAd => 
   },
 });
 const saved = (o: Partial<PlanAd> = {}): PlanAd => ({ ...found().ad, id: `row-${++id}`, competitor_id: "opal", provider: "meta_ad_library", cta: "", landing_url: "", hook: "", link_url: "", last_seen_at: NOW.toISOString(), ...o });
-const base = { kind: "any" as const, audience, saved: [], competitors: [{ id: "opal", name: "Opal: Screen Time" }], pages: [{ competitor_id: "opal", external_id: "77" }], now: NOW };
+const base = { audience, saved: [], competitors: [{ id: "opal", name: "Opal: Screen Time" }], pages: [{ competitor_id: "opal", external_id: "77" }], now: NOW };
 const names = (r: ReturnType<typeof topCandidates>) => r.candidates.map((c) => c.message.competitor);
 
 describe("what to search for", () => {
-  const words = { products: ["Study App", "study app", "block, apps", "x"], topics: ["exam", "homework"], abroad: [{ language: "de" as const, topics: ["Prüfung"] }] };
-  it("searches the year in parts, because the newest ads come first", () => {
-    const q = topQueries("any", words, NOW);
+  const words = { products: ["Study App", "study app", "block, apps", "x"] };
+  it("searches the year in parts, because the newest ads come first, and never names today", () => {
+    const q = topQueries(words, NOW);
     expect(q).toHaveLength(8);
-    expect(q.slice(0, 2)).toEqual([{ phrases: ["study app"], from: "2026-12-17", to: "2026-12-31" }, { phrases: ["study app"], from: "2026-11-16", to: "2026-12-16" }]);
+    expect(q.slice(0, 2)).toEqual([{ phrases: ["study app"], from: "2026-12-17" }, { phrases: ["study app"], from: "2026-11-16", to: "2026-12-16" }]);
     // A comma would split the phrase in two.
-    expect(topWordsShown("any", q)).toEqual(["study app", "block apps"]);
-  });
-  it("pairs the words for AI with everyday words, in each language", () => {
-    const q = topQueries("ai", words, NOW);
-    expect(q).toContainEqual({ phrases: ["made with AI", "exam"] });
-    expect(q).toContainEqual({ phrases: ["mit KI erstellt", "prüfung"] });
-    expect(q).not.toContainEqual({ phrases: ["mit KI erstellt", "exam"] });
-    expect(topWordsShown("ai", q)).toEqual(["exam", "homework", "prüfung"]);
-    expect(topQueries("ai", { products: [], topics: [], abroad: [] }, NOW)).toEqual([]);
+    expect(topWordsShown(q)).toEqual(["study app", "block apps"]);
+    expect(topQueries({ products: [] }, NOW)).toEqual([]);
   });
 });
 
 describe("the order", () => {
   it("counts the people of these ages, not everybody", () => {
-    const r = topCandidates({ ...base, found: [found({ page_name: "Old crowd", reach_by_age: reach(9000, 90_000) }), found({ page_name: "Students", reach_by_age: reach(40_000) })] });
+    const r = topCandidates({ ...base, found: [found({ page_name: "Old crowd", reach_eu: 99_000, reach_by_age: reach(9000, 90_000) }), found({ page_name: "Students", reach_eu: 40_000, reach_by_age: reach(41_000) })] });
     expect(names(r)).toEqual(["Students", "Old crowd"]);
     expect(r.candidates.map((c) => [c.message.n, c.in_ages])).toEqual([[1, 40_000], [2, 9000]]);
     expect(r.looked).toEqual({ ads: 2, advertisers: 2 });
@@ -48,7 +41,7 @@ describe("the order", () => {
   it("leaves out ads that were for somebody else", () => {
     const parents = found({ page_name: "For parents", reach_by_age: reach(0, 80_000) });
     const hardly = found({ page_name: "Hardly", reach_by_age: reach(1500, 80_000) });
-    for (const kind of ["any", "ai"] as const) expect(names(topCandidates({ ...base, kind, found: [parents, hardly, found({ page_name: "For them" })] }))).toEqual(["For them"]);
+    expect(names(topCandidates({ ...base, found: [parents, hardly, found({ page_name: "For them" })] }))).toEqual(["For them"]);
   });
   it("leaves out ads that are too new and too small, and says when Meta gives no numbers", () => {
     const young = found({ started_on: "2026-12-28", reach_by_age: reach(20) });
@@ -83,23 +76,23 @@ describe("the order", () => {
   });
 });
 
-const choice = (o: Partial<TopAdsAnswer["ads"][number]> = {}): TopAdsAnswer["ads"][number] => ({ ad: 1, english: "", why: "It has run for two months", keep: "Opens with a moment in bed", change: "Our own student", ai: "no", quote: "", ...o });
+const choice = (o: Partial<TopAdsAnswer["ads"][number]> = {}): TopAdsAnswer["ads"][number] => ({ ad: 1, english: "", why: "It has run for two months", keep: "Opens with a moment in bed", change: "Our own student", ...o });
 
 describe("the choice", () => {
   const all = topCandidates({ ...base, found: [1, 2, 3, 4].map((n) => found({ page_id: n < 4 ? "big" : "small", page_name: n < 4 ? "Big" : "Small", reach_by_age: reach(90_000 / n) })) });
-  const save = (ads: TopAdsAnswer["ads"], note = "") => checkedTop({ ads, note }, { kind: "any", audience, candidates: all.candidates, looked: all.looked, words: ["study app"] });
+  const save = (ads: TopAdsAnswer["ads"], note = "") => checkedTop({ ads, note }, { audience, candidates: all.candidates, looked: all.looked, words: ["study app"] });
 
   it("keeps the order of the signals, two per advertiser, and drops numbers that don't exist", () => {
     const r = save([choice({ ad: 4 }), choice({ ad: 99 }), choice({ ad: 2 }), choice({ ad: 1 }), choice({ ad: 1 }), choice({ ad: 3 })], "Only a few fit.");
     expect(r.ads.map((a) => [a.n, a.message.n, a.message.competitor])).toEqual([[1, 1, "Big"], [2, 2, "Big"], [3, 3, "Small"]]);
-    expect(r.ads.every((a) => a.ai === null)).toBe(true);
+    expect(r.ads.every((a) => a.look === null)).toBe(true);
     // Three ads need no excuse.
     expect(r).toMatchObject({ audience: "Students", note: "", words: ["study app"] });
     expect(save([choice()], "Only a few fit.").note).toBe("Only a few fit.");
   });
   it("gives every advertiser a place before one gets a second", () => {
     const many = topCandidates({ ...base, found: ["A", "A", "B", "C", "D", "E"].map((p, i) => found({ page_id: p, page_name: p, reach_by_age: reach(90_000 / (i + 1)) })) });
-    const r = checkedTop({ ads: many.candidates.map((c) => choice({ ad: c.message.n })), note: "" }, { kind: "any", audience, candidates: many.candidates, looked: many.looked, words: [] });
+    const r = checkedTop({ ads: many.candidates.map((c) => choice({ ad: c.message.n })), note: "" }, { audience, candidates: many.candidates, looked: many.looked, words: [] });
     expect(r.ads.map((a) => [a.n, a.message.competitor])).toEqual([[1, "A"], [2, "B"], [3, "C"], [4, "D"], [5, "E"]]);
   });
   it("never passes on what nobody can know", () => {
@@ -116,37 +109,9 @@ describe("the choice", () => {
   });
 });
 
-describe("ads made with AI", () => {
-  const says = "🎥 Made with AI characters, not real students.";
-  const r = topCandidates({
-    ...base, kind: "ai",
-    found: [
-      found({ page_name: "Quiet", bodies: ["Pass your exam"], started_on: "2026-12-30", reach_by_age: reach(5) }, ["made with AI", "exam"]),
-      found({ page_name: "Honest", bodies: [`Revise faster. ${says} Try it.`], reach_by_age: reach(300) }, ["made with AI", "students"]),
-      found({ page_name: "Tool", bodies: ["AI generated quizzes for your exam"], reach_by_age: reach(90_000) }, ["AI generated", "exam"]),
-    ],
-  });
-  const n = (name: string) => r.candidates.find((c) => c.message.competitor === name)!.message.n;
-  const save = (ads: TopAdsAnswer["ads"]) => checkedTop({ ads, note: "" }, { kind: "ai", audience, candidates: r.candidates, looked: r.looked, words: [] }).ads.map((a) => [a.message.competitor, a.ai, a.ai_words]);
-
-  it("finds small and new ones too, with the sentence about AI", () => {
-    expect(r.candidates).toHaveLength(3);
-    expect(r.candidates.find((c) => c.message.competitor === "Honest")!.ai_lines).toEqual([says]);
-    expect(topRequest({ kind: "ai", audience, candidates: r.candidates })).toContain('"Made with AI characters'.slice(0, 1));
-  });
-  it("believes a claim only with its sentence, puts those first, and leaves out products with AI", () => {
-    expect(save([choice({ ad: n("Tool"), ai: "no" }), choice({ ad: n("Quiet"), ai: "maybe" }), choice({ ad: n("Honest"), ai: "says", quote: "Made with AI characters, not real students" })])).toEqual([["Honest", "says", says], ["Quiet", "maybe", "made with AI"]]);
-    expect(save([choice({ ad: n("Quiet"), ai: "says", quote: "This video was made by a robot" })])).toEqual([["Quiet", "maybe", "made with AI"]]);
-  });
-  it("doesn't take a word that only contains the letters for AI", () => {
-    const c = topCandidates({ ...base, kind: "ai", found: [found({ bodies: ["Maintain your focus. Main aim: said it."] })] }).candidates[0]!;
-    expect(c.ai_lines).toEqual([]);
-  });
-});
-
 describe("versions of one ad", () => {
   const c = topCandidates({ ...base, found: [found({ bodies: ["You open your phone for one minute and it is midnight"], page_name: "BePresent" })] });
-  const top = checkedTop({ ads: [choice()], note: "" }, { kind: "any", audience, candidates: c.candidates, looked: c.looked, words: [] }).ads[0]!;
+  const top = checkedTop({ ads: [choice()], note: "" }, { audience, candidates: c.candidates, looked: c.looked, words: [] }).ads[0]!;
   const analysis = analysisOfTop(top, "DE");
   const brand = { name: "Flashblock", product_facts: "Flashcards that unlock apps", voice: "", banned_claims: [], cta: "" };
   const scene = (from: number, to: number) => ({ from, to, visual: "A desk", voiceover: "Study first", on_screen: "Study first" });

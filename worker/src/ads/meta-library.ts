@@ -1,5 +1,6 @@
-import { type AdFormat, addReach, type AdLibraryProvider, type AdQuery, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, type FoundAd, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, websiteHost } from "@ma/core";
+import { type AdFormat, addReach, type AdLibraryProvider, type AdQuery, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, type FoundAd, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, type VideoFrames, websiteHost } from "@ma/core";
 import { log } from "../log";
+import type { WatchAds } from "./watch";
 
 /**
  * Meta Ad Library API (GET /ads_archive).
@@ -9,6 +10,7 @@ import { log } from "../log";
  * - The token is a user token of someone who confirmed their identity at facebook.com/ID.
  * - It never returns the landing page, the button type or the media.
  * - `ad_snapshot_url` and `paging.next` contain the token, so neither is ever requested, stored or logged.
+ *   Only watch.ts opens the page behind the first one.
  */
 
 const TIMEOUT_MS = 60_000;
@@ -23,6 +25,9 @@ const SEARCHES_AT_ONCE = 5;
 const SEARCH_SIZE = 100;
 /** Per search: Meta may give less at a time than we ask for. */
 const SEARCH_CALLS = 5;
+/** Of one advertiser, the newest first. */
+const VIDEOS_OF = 300;
+const VIDEOS_CALLS = 4;
 /**
  * Every place the library covers for ordinary ads: the EU, the UK and Brazil. Named one by one, because
  * the API answers "ALL" with an empty list and no error (tried on 2026-12-29).
@@ -141,6 +146,7 @@ export interface MetaLibraryOptions {
   version: string;
   fetch?: typeof fetch;
   now?: () => Date;
+  watch?: WatchAds;
 }
 
 export class MetaAdLibrary implements AdLibraryProvider {
@@ -230,28 +236,46 @@ export class MetaAdLibrary implements AdLibraryProvider {
     });
   }
 
-  /** The first answers to each search. One that fails is skipped, unless none works or Meta wants us to stop. */
+  /** The first answers to each search. */
   searchVideos(queries: AdQuery[]): Promise<ProviderResult<FoundAd[]>> {
+    return this.videos(queries.map((q) => ({
+      q, size: SEARCH_SIZE, calls: SEARCH_CALLS,
+      params: {
+        search_terms: q.phrases.join(", ").slice(0, 100), search_type: "KEYWORD_EXACT_PHRASE",
+        ...(q.from ? { ad_delivery_date_min: q.from } : {}), ...(q.to ? { ad_delivery_date_max: q.to } : {}),
+      },
+    })));
+  }
+
+  videosOf(pageIds: string[]): Promise<ProviderResult<FoundAd[]>> {
+    // One by one: asked for together, the one with the most new ads would push out the others.
+    return this.videos(pageIds.map((id) => ({ q: null, size: VIDEOS_OF, calls: VIDEOS_CALLS, params: { search_page_ids: `[${id}]` } })));
+  }
+
+  async videoFrames(adIds: string[]): Promise<ProviderResult<Map<string, VideoFrames>>> {
+    if (!this.o.watch) throw new Error("This worker can't open videos.");
+    return { ok: true, data: await this.o.watch(this.o.token, adIds) };
+  }
+
+  /** Several questions side by side. One that fails is skipped, unless none works or Meta wants us to stop. */
+  private videos(questions: { q: AdQuery | null; params: Record<string, string>; size: number; calls: number }[]): Promise<ProviderResult<FoundAd[]>> {
     return this.guard(async () => {
       const today = (this.o.now?.() ?? new Date()).toISOString().slice(0, 10);
       const found = new Map<string, FoundAd>();
-      const queue = [...queries];
+      const queue = [...questions];
       let answered = 0;
       let failure: Refused | null = null;
       let stop: Refused | null = null;
       await Promise.all(Array.from({ length: SEARCHES_AT_ONCE }, async () => {
-        for (let q = queue.shift(); q && !stop; q = queue.shift()) {
+        for (let x = queue.shift(); x && !stop; x = queue.shift()) {
           try {
-            const { ads } = await this.all({
-              search_terms: q.phrases.join(", ").slice(0, 100), search_type: "KEYWORD_EXACT_PHRASE", media_type: "VIDEO", ad_active_status: "ALL", fields: AD_FIELDS,
-              ...(q.from ? { ad_delivery_date_min: q.from } : {}), ...(q.to ? { ad_delivery_date_max: q.to } : {}),
-            }, SEARCH_SIZE, 1, SEARCH_CALLS);
+            const { ads } = await this.all({ ...x.params, media_type: "VIDEO", ad_active_status: "ALL", fields: AD_FIELDS }, x.size, 1, x.calls);
             answered++;
             for (const a of ads) {
               const old = found.get(a.id);
-              if (old) old.queries.push(q);
+              if (old) old.queries.push(...(x.q ? [x.q] : []));
               // The answer doesn't say whether an ad is running. Without an end it may be; runningAds knows.
-              else found.set(a.id, { ad: toLibraryAd(a, !day(a.ad_delivery_stop_time) || day(a.ad_delivery_stop_time)! >= today, "video"), queries: [q] });
+              else found.set(a.id, { ad: toLibraryAd(a, !day(a.ad_delivery_stop_time) || day(a.ad_delivery_stop_time)! >= today, "video"), queries: x.q ? [x.q] : [] });
             }
           } catch (e) {
             if (!(e instanceof Refused)) throw e;

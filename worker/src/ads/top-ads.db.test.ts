@@ -1,7 +1,7 @@
-import { type AdQuery, type AudienceIdeas, type FoundAd, type ProviderResult, type TopAdsAnswer, type TopAdsRow, TopWordsSchema } from "@ma/core";
+import { type AdQuery, type AudienceIdeas, type FoundAd, type LooksAnswer, LooksSchema, type ProviderResult, RivalsSchema, type TopAdsAnswer, type TopAdsRow, TopWordsSchema, type VideoFrames } from "@ma/core";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { StructuredRequest, StructuredStream } from "../claude";
 import type { Db } from "../db";
 import { handleAdsFindTopAds, markTopAdsJobFailed } from "./top-ads";
@@ -13,13 +13,13 @@ if (url && !["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw ne
 
 const NOW = new Date("2026-12-31T10:00:00Z");
 const found = (n: number, o: Partial<FoundAd["ad"]> = {}): FoundAd => ({
-  queries: [{ phrases: ["made with AI", "exam"] }],
+  queries: [{ phrases: ["study app"] }],
   ad: {
     external_id: String(n), platform: "meta", page_id: `9${n}`, page_name: `App ${n}`, bodies: [`Message ${n}`], link_titles: [], link_descriptions: [], link_captions: [], format: "video", placements: [], languages: [],
-    started_on: "2026-11-01", stops_on: null, active: true, reach_eu: 5000, reach_uk: null, reach_br: null, reach_by_country: { DE: 5000 }, reach_by_age: { "18-24": { men: 5000 * n, women: 0, unknown: 0 } }, targeting: {}, ...o,
+    started_on: "2026-11-01", stops_on: null, active: true, reach_eu: 5000 * n, reach_uk: null, reach_br: null, reach_by_country: { DE: 5000 * n }, reach_by_age: { "18-24": { men: 5000 * n, women: 0, unknown: 0 } }, targeting: {}, ...o,
   },
 });
-const pick = (ad: number, o: Partial<TopAdsAnswer["ads"][number]> = {}) => ({ ad, english: "", why: "It runs long", keep: "Opens in bed", change: "Our student", ai: "no" as const, quote: "", ...o });
+const pick = (ad: number, o: Partial<TopAdsAnswer["ads"][number]> = {}) => ({ ad, english: "", why: "It runs long", keep: "Opens in bed", change: "Our student", ...o });
 
 describe.skipIf(!url || !key)("top ads on a local database", () => {
   let db: Db;
@@ -30,6 +30,11 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
   let ads: ProviderResult<FoundAd[]>;
   let running: ProviderResult<string[]>;
   let answers: TopAdsAnswer[];
+  /** What the pictures of the videos show, by the name of the advertiser. */
+  let made: Record<string, LooksAnswer["ads"][number]["made"]>;
+  let videos: ProviderResult<FoundAd[]>;
+  let opened: string[][];
+  let closed: Set<string>;
   /** Runs while Meta is being searched. */
   let during: () => Promise<unknown>;
   let deps: Parameters<typeof handleAdsFindTopAds>[0];
@@ -62,10 +67,28 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
     running = { ok: true, data: ["2"] };
     answers = [{ ads: [pick(1), pick(2)], note: "" }];
     during = async () => {};
+    made = {};
+    videos = { ok: true, data: [] };
+    opened = [];
+    closed = new Set();
+    /** Claude looks at the pictures: answers by the headings in front of them. */
+    const looks = (req: StructuredRequest<never>): LooksAnswer => ({
+      ads: (req.messages[0]!.content as { type: string; text?: string }[]).flatMap((c) => c.text?.match(/^Ad (\d+), by (.+?), \d+ seconds/) ?? []).flatMap((x, i, all) => (i % 3 === 0 ? [{ ad: Number(all[i + 1]), made: made[all[i + 2]!] ?? "no", style: "3D cartoon", signs: "Glossy faces", video: `Video of ${all[i + 2]}` }] : [])),
+    });
+    const answer = (req: StructuredRequest<never>) => {
+      const schema = req.schema as unknown;
+      if (schema === TopWordsSchema) return { products: ["study app"] };
+      if (schema === RivalsSchema) return { rivals: [1, 2] };
+      if (schema === LooksSchema) return looks(req);
+      return answers.length > 1 ? answers.shift() : answers[0];
+    };
     deps = {
       db, model: "m", runsPerDay: 1, sample: null, now: () => NOW,
-      claude: () => (async (req: StructuredRequest<never>) => (asked.push(req), (req.schema as unknown) === TopWordsSchema ? { products: ["study app"], topics: ["exam"], abroad: [] } : answers.length > 1 ? answers.shift() : answers[0])) as unknown as StructuredStream,
-      library: () => ({ id: "meta_ad_library", platform: "meta", searchVideos: async (q: AdQuery[]) => (searches.push(q), await during(), ads), runningAds: async () => running }),
+      claude: () => (async (req: StructuredRequest<never>) => (asked.push(req), answer(req))) as unknown as StructuredStream,
+      library: () => ({ id: "meta_ad_library", platform: "meta", searchVideos: async (q: AdQuery[]) => (searches.push(q), await during(), ads), runningAds: async () => running,
+        videosOf: async () => videos,
+        videoFrames: async (ids: string[]) => (opened.push(ids), { ok: true, data: new Map(ids.filter((id) => !closed.has(id)).map((id): [string, VideoFrames] => [id, { seconds: Number(id.slice(-2)), pictures: [Buffer.from("jpeg")] }])) }),
+      }),
     } as unknown as typeof deps;
   });
 
@@ -85,12 +108,67 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
     await find();
     expect((await row())!.result!.ads).toHaveLength(2);
   });
-  it("only calls an ad made with AI if it says so", async () => {
-    ads = { ok: true, data: [found(1, { bodies: ["Made with AI characters. Pass your exam."] }), found(2)] };
-    answers = [{ ads: [pick(1, { ai: "maybe" }), pick(2, { ai: "says", quote: "Made with AI characters." })], note: "" }];
-    await find("ai");
-    expect(searches[0]).toContainEqual({ phrases: ["made with AI", "exam"] });
-    expect((await row("ai"))!.result!.ads.map((a) => [a.message.competitor, a.ai])).toEqual([["App 1", "says"], ["App 2", "maybe"]]);
+  describe("ads made with AI", () => {
+    // Numbers of ads nobody else uses: looks are kept for all workspaces.
+    let first: number;
+    const id = (n: number) => String(first + n);
+    beforeEach(() => {
+      first = Math.floor(Math.random() * 1e12) * 100;
+      videos = { ok: true, data: [1, 2, 3].map((n) => found(n, { external_id: id(n), page_name: `Rival ${n}` })) };
+      made = { "Rival 1": "ai", "Rival 3": "ai" };
+      answers = [{ ads: [pick(1), pick(2)], note: "" }];
+    });
+    afterEach(async () => {
+      check(await db.from("ads_video_looks").delete().in("external_id", [1, 2, 3, 4].map(id)).select("external_id"));
+    });
+    const list = async () => (await row("ai"))!.result!;
+
+    it("looks at the videos of rivals, and shows those made with AI that most of these people saw", async () => {
+      await find("ai");
+      expect(opened).toEqual([[id(3), id(2), id(1)]]);
+      const r = await list();
+      expect(r.ads.map((a) => [a.message.competitor, a.in_ages, a.look?.made, a.look?.video])).toEqual([["Rival 3", 15_000, "ai", "Video of Rival 3"], ["Rival 1", 5000, "ai", "Video of Rival 1"]]);
+      expect(r.looked).toEqual({ ads: 3, advertisers: 3, videos: 3, videos_left: 0 });
+      const pictures = asked.find((a) => (a.schema as unknown) === LooksSchema)!.messages[0]!.content as { type: string }[];
+      expect(pictures.filter((p) => p.type === "image")).toHaveLength(3);
+    });
+    it("looks at a video only once, whoever asks", async () => {
+      await find("ai");
+      deps.runsPerDay = 2;
+      videos = { ok: true, data: [...(videos.ok ? videos.data : []), found(4, { external_id: id(4), page_name: "Rival 4" })] };
+      await find("ai");
+      expect(opened).toEqual([[id(3), id(2), id(1)], [id(4)]]);
+      expect((await list()).ads).toHaveLength(2);
+    });
+    it("looks at 80 videos at a time, and says how many the next search would look at", async () => {
+      const ad = (n: number) => String(first + 10 + n);
+      videos = { ok: true, data: Array.from({ length: 83 }, (_, n) => found(1, { external_id: ad(n), page_id: `r${n % 10}`, page_name: "Rival 1", bodies: [`Text ${n}`] })) };
+      await find("ai");
+      expect(opened[0]).toHaveLength(80);
+      expect((await list()).looked).toMatchObject({ videos: 80, videos_left: 3 });
+      check(await db.from("ads_video_looks").delete().in("external_id", Array.from({ length: 83 }, (_, n) => ad(n))).select("external_id"));
+    });
+    it("goes on without a video that doesn't open, and looks for it again next time", async () => {
+      closed = new Set([id(3)]);
+      answers = [{ ads: [pick(1)], note: "" }];
+      await find("ai");
+      expect((await list()).ads.map((a) => a.message.competitor)).toEqual(["Rival 1"]);
+      expect(check(await db.from("ads_video_looks").select("external_id").in("external_id", [1, 2, 3].map(id)))).toHaveLength(2);
+    });
+    it("says so when Meta shows no video at all, instead of claiming there are none", async () => {
+      closed = new Set([1, 2, 3].map(id));
+      await expect(find("ai")).rejects.toThrow("didn't show any of the videos");
+    });
+    it("finds nothing if everything is filmed, and doesn't ask for a choice", async () => {
+      made = {};
+      await find("ai");
+      expect((await list()).ads).toEqual([]);
+      expect(asked.map((a) => a.schema as unknown)).toEqual([TopWordsSchema, RivalsSchema, LooksSchema]);
+    });
+    it("passes on that Meta wants a pause", async () => {
+      videos = { ok: false, reason: "rate_limited", message: "Too many calls", retryAt: new Date(NOW.getTime() + 30 * 60_000) };
+      await expect(find("ai")).rejects.toThrow("Try again in 30 minutes");
+    });
   });
   it("doesn't ask Claude about nothing", async () => {
     ads = { ok: true, data: [] };

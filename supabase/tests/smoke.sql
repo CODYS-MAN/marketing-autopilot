@@ -626,6 +626,8 @@ select pg_temp.expect_denied($$update ad_plans set analysis = '{}'$$, 'members c
 select pg_temp.expect_denied($$update ad_plans set ideas = '[]'$$, 'members cannot rewrite the suggested ads');
 select pg_temp.expect_denied($$update ads_audience_ideas set result = '{}'$$, 'members cannot rewrite suggested audiences');
 select pg_temp.expect_denied($$update ads_top_ads set result = '{}'$$, 'members cannot rewrite top ads');
+select pg_temp.expect_denied($$select count(*) from ads_video_looks$$, 'only the worker reads what videos look like');
+select pg_temp.expect_denied($$insert into ads_video_looks (external_id, look) values ('1', '{}')$$, 'only the worker says what videos look like');
 select pg_temp.expect_denied($$update ad_plans set top_ad = '{}'$$, 'members cannot change what versions were made from');
 select pg_temp.expect_denied($$update ads_library_ads set reach_by_age = '{}'$$, 'members cannot change whom an ad reached');
 select pg_temp.expect_denied($$update ad_drafts set status = 'ready'$$, 'members cannot unblock a draft');

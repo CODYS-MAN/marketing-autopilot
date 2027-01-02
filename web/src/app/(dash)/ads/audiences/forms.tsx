@@ -63,8 +63,8 @@ export function VersionsForm({ audience, kind, ad, market, countries }: { audien
       <input type="hidden" name="watch" value={ad.watch} />
       <div>
         <label className="label" htmlFor={id}>What happens in the video? <span className="font-normal text-zinc-500">(optional)</span></label>
-        <textarea id={id} name="seen" rows={3} maxLength={1000} className="input" placeholder="A girl in bed opens Instagram, but a quiz covers the screen. She sighs, answers three questions, and scrolls." />
-        <p className="help">The app can&rsquo;t see the video. Watch it, then write one or two sentences: the scripts will follow it much more closely.</p>
+        <textarea id={id} name="seen" rows={3} maxLength={1000} className="input" defaultValue={ad.look?.video} placeholder="A girl in bed opens Instagram, but a quiz covers the screen. She sighs, answers three questions, and scrolls." />
+        <p className="help">{ad.look ? <>The app wrote this from six pictures, without the sound. Watch the ad and correct it: the scripts follow it closely.</> : <>The app hasn&rsquo;t seen this video. Watch it, then write one or two sentences: the scripts will follow it much more closely.</>}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Market market={market} countries={countries} />

@@ -7,6 +7,7 @@ export * from "./users";
 export * from "./interests";
 export * from "./audiences";
 export * from "./top-ads";
+export * from "./ai-ads";
 export * from "./draft";
 export * from "./inputs";
 export * from "./document";

@@ -2,6 +2,7 @@ import { addReach, peopleWords, reachedPeople } from "../ads/audience";
 import { adCountries, daysRunning, metaAdUrl, totalReach } from "../ads/library";
 import { shortName } from "../ads/match";
 import type { LibraryAdRow } from "../ads/types";
+import { cut } from "../cut";
 import type { AdMessage, Confidence } from "./types";
 
 /**
@@ -99,7 +100,7 @@ export function messageGroups(ads: PlanAd[], competitors: { id: string; name: st
       competitor_id: first.competitor_id,
       competitor: names.get(first.competitor_id)!,
       platform: first.platform,
-      text: textOf(first).slice(0, TEXT_CHARS),
+      text: cut(textOf(first), TEXT_CHARS),
       hook: pick((a) => a.hook),
       ads: list.length,
       running: list.filter((a) => a.active).length,

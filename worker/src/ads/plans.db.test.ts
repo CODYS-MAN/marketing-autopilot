@@ -365,7 +365,7 @@ describe.skipIf(!url || !key)("ad plans on a local database", () => {
   describe("versions of one ad that was found for an audience", () => {
     const WATCH = "https://www.facebook.com/ads/library/?id=555";
     const message = { n: 1, competitor_id: "page:9", competitor: "BePresent", platform: "meta", text: "You open your phone for one minute and it is midnight", hook: "", ads: 3, running: 1, first_started: "2026-10-01", last_started: "2026-11-01", longest_days: 60, longest_so_far: true, relaunches: 0, reach: 9000, people: {}, countries: ["GB"], formats: { video: 3 }, cta: "", landing_url: "", examples: [{ id: "555", url: WATCH, format: "video", started_on: "2026-10-01", days: 60, has_hook: false }], angle: "", offer: "" };
-    const top = { n: 1, message, english: "", site: "", watch: WATCH, in_ages: 8000, why: "It has run for 60 days", keep: "Opens with a late evening", change: "Our student", ai: null, ai_words: "" };
+    const top = { n: 1, message, english: "", site: "", watch: WATCH, in_ages: 8000, why: "It has run for 60 days", keep: "Opens with a late evening", change: "Our student", look: null };
     const start = async (kind: "any" | "ai" = "any", watch = WATCH) => {
       check(await db.from("ads_top_ads").upsert({ brand_id: brandId, audience: 1, kind, result: { audience: "Students", ads: [{ ...top }], looked: { ads: 1, advertisers: 1 }, words: [], note: "" } }).select("audience"));
       planId = (check(await db.from("ad_plans").insert({ brand_id: brandId, created_by: userId, kind: "ads", market: "US", audience: "Students", running: "ideas", top_ad: { audience: 1, kind, watch, advertiser: "BePresent", seen: "She puts the phone in a drawer and smiles at it" } }).select("id").single()) as { id: string }).id;

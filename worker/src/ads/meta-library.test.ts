@@ -130,6 +130,20 @@ describe("Meta Ad Library", () => {
       expect(await limited.lib.searchVideos(Array.from({ length: 40 }, (_, i) => q(`w${i}`)))).toMatchObject({ ok: false, reason: "rate_limited" });
       expect(limited.calls.length).toBeLessThanOrEqual(5);
     });
+    it("reads the videos of each advertiser on its own, so a big one can't push out the others", async () => {
+      const { lib, calls } = library((p) => ({ body: { data: [{ id: p.get("search_page_ids")!.slice(1, -1) }] } }));
+      const r = await lib.videosOf(["7", "8"]);
+      expect(r.ok && r.data.map((f) => [f.ad.external_id, f.ad.format, f.queries])).toEqual([["7", "video", []], ["8", "video", []]]);
+      expect(calls.map((c) => [c.get("search_page_ids"), c.get("media_type"), c.get("search_terms")])).toEqual([["[7]", "VIDEO", null], ["[8]", "VIDEO", null]]);
+    });
+    it("opens videos only with a viewer, and hands it the token instead of an address", async () => {
+      await expect(library(() => ({ body: {} })).lib.videoFrames(["1"])).rejects.toThrow("can't open videos");
+      const asked: unknown[] = [];
+      const lib = new MetaAdLibrary({ token: TOKEN, version: "v25.0", watch: async (...a) => (asked.push(a), new Map([["1", { seconds: 9, pictures: [] }]])) });
+      const r = await lib.videoFrames(["1", "2"]);
+      expect(asked).toEqual([[TOKEN, ["1", "2"]]]);
+      expect(r.ok && [...r.data.keys()]).toEqual(["1"]);
+    });
     it("asks ten Pages at a time which ads are running", async () => {
       const { lib, calls } = library((p) => ({ body: { data: [{ id: p.get("search_page_ids")! }] } }));
       const r = await lib.runningAds(Array.from({ length: 11 }, (_, i) => String(i)));

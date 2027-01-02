@@ -6,6 +6,7 @@ import { HttpMetaAds } from "./ads/meta-ads";
 import { MetaAdLibrary } from "./ads/meta-library";
 import { handleAdsSuggestAudiences, markAudiencesJobFailed } from "./ads/audiences";
 import { handleAdsFindTopAds, markTopAdsJobFailed } from "./ads/top-ads";
+import { chromeWatcher, type WatchAds } from "./ads/watch";
 import { handleAdsDraftCheck, handleAdsDraftCreate, handleAdsPlanAnalysis, handleAdsPlanIdeas, handleAdsPlanScripts, markPlanJobFailed, type PlanDeps } from "./ads/plans";
 import { sampleAdLibrary } from "./ads/sample";
 import { handleBlogFindTopics, handleBlogWriteArticle, handleRunBlog, markBlogJobFailed, type BlogDeps } from "./blog/handlers";
@@ -72,13 +73,19 @@ const blogDeps: BlogDeps = {
   },
   model: env.CLAUDE_MASTER_MODEL,
 };
+const openAds = chromeWatcher({ executablePath: env.CHROME_PATH });
+/** Two browsers at once would need too much memory: the one for slides starts again when it's needed. */
+const watchAds: WatchAds = async (token, ids) => {
+  await renderer.close();
+  return openAds(token, ids);
+};
 const adsDeps: AdsDeps = {
   db,
   claude: playbookDeps.claude,
   research: blogDeps.research,
   model: env.CLAUDE_MASTER_MODEL,
   summaryModel: env.CLAUDE_LOCALIZE_MODEL,
-  library: (token) => new MetaAdLibrary({ token, version: env.IG_GRAPH_VERSION }),
+  library: (token) => new MetaAdLibrary({ token, version: env.IG_GRAPH_VERSION, watch: watchAds }),
   sample: env.ADS_SAMPLE_DATA === "1" ? sampleAdLibrary() : null,
 };
 const planDeps: PlanDeps = {

@@ -46,6 +46,12 @@ export interface FoundAd {
   queries: AdQuery[];
 }
 
+export interface VideoFrames {
+  seconds: number;
+  /** JPEGs in order, from the first second to the end. Only to look at: never stored. */
+  pictures: Uint8Array[];
+}
+
 export interface AdLibraryProvider {
   id: "meta_ad_library" | "sample";
   platform: AdPlatform;
@@ -54,6 +60,10 @@ export interface AdLibraryProvider {
   listAds(advertiserIds: string[]): Promise<ProviderResult<LibraryAds>>;
   /** Video ads of anybody. Whether one is still running is only a guess here: see runningAds. */
   searchVideos(queries: AdQuery[]): Promise<ProviderResult<FoundAd[]>>;
+  /** The newest video ads of these advertisers, a few hundred each. Whether one still runs is a guess here too. */
+  videosOf(advertiserIds: string[]): Promise<ProviderResult<FoundAd[]>>;
+  /** A few pictures out of each ad's video, by the library's id. Ads whose video doesn't open are missing. */
+  videoFrames(adIds: string[]): Promise<ProviderResult<Map<string, VideoFrames>>>;
   /** The library's ids of the ads these advertisers are running now. */
   runningAds(advertiserIds: string[]): Promise<ProviderResult<string[]>>;
 }

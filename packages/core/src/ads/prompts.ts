@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cut } from "../cut";
 import type { Brand } from "../types";
 import type { AdPattern, LibraryAdRow } from "./types";
 
@@ -106,7 +107,7 @@ export const hasText = (a: ReadableAd) => adText(a).length > 0;
 
 export const summaryRequest = (name: string, ads: ReadableAd[]) => `These are ads by ${name}. What angles and offers do they use?
 
-${ads.map((a, i) => `<ad number="${i + 1}">\n${[...new Set(adText(a))].join("\n").slice(0, 1500)}\n</ad>`).join("\n")}`;
+${ads.map((a, i) => `<ad number="${i + 1}">\n${cut([...new Set(adText(a))].join("\n"), 1500)}\n</ad>`).join("\n")}`;
 
 /** Ad numbers → row ids. A point that names no real ad is dropped. */
 export function patternsOf(points: { point: string; ads: number[] }[], ads: { id: string }[]): AdPattern[] {
