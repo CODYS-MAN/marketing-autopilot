@@ -71,7 +71,11 @@ export default async function PlanPage({ params, searchParams }: PageProps<"/ads
       market={country(plan.market)} pages={links.meta} searches={searches} videosOf={confirmed.map((r) => ({ name: shortName(r.name), url: links.tiktokSearch(shortName(r.name)) }))} tiktok={links.tiktok}
     />
   );
-  const basedOn = analysis && (
+  const basedOn = plan.top_ad ? (
+    <p className="help">
+      Made from <a href={plan.top_ad.watch} target="_blank" rel="noreferrer" className="underline">one ad by {plan.top_ad.advertiser} ↗</a>{plan.top_ad.seen ? " and what you wrote about its video" : ". Nobody described its video, so the scripts follow only its text"}. They take over the idea, not its words or pictures.
+    </p>
+  ) : analysis && (
     <p className="help">
       Based on {num(analysis.read.ads)} ads of {analysis.read.competitors} competitors{analysis.read.in_market > 0 && `, ${num(analysis.read.in_market)} of them shown in ${country(plan.market)}`}{analysis.read.from && analysis.read.to ? `, started between ${day(analysis.read.from)} and ${day(analysis.read.to)}` : ""}. What competitors spend and earn isn&rsquo;t public, so what works is a conclusion, not a fact.
     </p>
@@ -86,11 +90,11 @@ export default async function PlanPage({ params, searchParams }: PageProps<"/ads
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <Link href="/ads/plans" className="text-sm text-zinc-500 hover:underline">← Plans</Link>
-          <h2 className="text-lg font-semibold">{list && "Ad ideas for "}{country(plan.market)}: {plan.audience}</h2>
+          <h2 className="text-lg font-semibold">{plan.top_ad ? `Our versions of an ad by ${plan.top_ad.advertiser}, for ` : list && "Ad ideas for "}{country(plan.market)}: {plan.audience}</h2>
           <p className="text-sm text-zinc-500">
             {(!list || money) && <>Aged {plan.age_min} to {plan.age_max} · </>}
             {money && <>{num(money.daily_budget)} {money.currency} a day for {money.days} days, {num(planBudget(money))} {money.currency} at most</>}
-            {plan.analysed_at && <>{money && " · "}{list ? (money ? "competitors read" : "Competitors read") : "analysed"} {day(plan.analysed_at)}</>}
+            {plan.analysed_at && <>{money && " · "}{plan.top_ad ? (money ? "written" : "Written") : list ? (money ? "competitors read" : "Competitors read") : "analysed"} {day(plan.analysed_at)}</>}
           </p>
         </div>
         <div className="flex flex-wrap items-start gap-2">
@@ -101,7 +105,7 @@ export default async function PlanPage({ params, searchParams }: PageProps<"/ads
 
       {typeof sp.error === "string" && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">{sp.error}</p>}
       {plan.running === "analysis" && <p className="card text-sm text-zinc-600"><Working>Reading your competitors&rsquo; ads and searching the web. This takes a few minutes, and you can leave this page.</Working></p>}
-      {plan.running === "ideas" && <p className="card text-sm text-zinc-600"><Working>{!analysis ? <>Reading your competitors&rsquo; ads and searching the web, then writing the scripts. This takes a few minutes, and you can leave this page.</> : ideas.length ? <>Writing more ads. They appear at the end of the list in a minute or two.</> : <>Choosing ideas and writing the scripts. This takes a minute or two.</>}</Working></p>}
+      {plan.running === "ideas" && <p className="card text-sm text-zinc-600"><Working>{plan.top_ad && !ideas.length ? <>Writing three scripts of your own on the idea of this ad. This takes a minute or two.</> : !analysis ? <>Reading your competitors&rsquo; ads and searching the web, then writing the scripts. This takes a few minutes, and you can leave this page.</> : ideas.length ? <>Writing more ads. They appear at the end of the list in a minute or two.</> : <>Choosing ideas and writing the scripts. This takes a minute or two.</>}</Working></p>}
       {!busy && plan.last_error && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-red-50 p-3 text-sm text-red-800">
           <p className="max-w-3xl">{list ? "The ads weren't written" : analysis && plan.chosen && !scripts ? "The scripts weren't written" : "The analysis didn't work"}: {plan.last_error}</p>
@@ -126,9 +130,9 @@ export default async function PlanPage({ params, searchParams }: PageProps<"/ads
           {!locked && <PickSection plan={toPick} />}
           {draftSection}
           <details>
-            <summary className="cursor-pointer text-sm font-semibold">What competitors do, and what we couldn&rsquo;t check</summary>
+            <summary className="cursor-pointer text-sm font-semibold">{plan.top_ad ? "Their ad" : "What competitors do"}, and what we couldn&rsquo;t check</summary>
             <div className="mt-4 space-y-6">
-              <AnalysisSection a={analysis} brand={brand.name} title="What competitors do" />
+              <AnalysisSection a={analysis} brand={brand.name} title={plan.top_ad ? `The ad by ${plan.top_ad.advertiser}` : "What competitors do"} patterns={plan.top_ad ? "What we take over" : undefined} />
               {watchSection}
             </div>
           </details>

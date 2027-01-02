@@ -122,6 +122,12 @@ describe.skipIf(!url || !key)("suggested audiences on a local database", () => {
     await expect(handleAdsSuggestAudiences(deps, { brand_id: brandId })).rejects.toThrow("2 plan runs");
     expect(asked).toHaveLength(2);
   });
+  it("throws away what was found for the old audiences, because their numbers start again", async () => {
+    await addAds();
+    check(await db.from("ads_top_ads").insert({ brand_id: brandId, audience: 1, kind: "any" }).select("audience"));
+    await handleAdsSuggestAudiences(deps, { brand_id: brandId });
+    expect(check(await db.from("ads_top_ads").select("audience").eq("brand_id", brandId))).toEqual([]);
+  });
   it("shows a failure and keeps the last list", async () => {
     await addAds();
     await handleAdsSuggestAudiences(deps, { brand_id: brandId });

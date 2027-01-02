@@ -1,4 +1,4 @@
-import { type AdMessage, type AdPlan, agesWords, type AppUsers, type AudienceIdea, type AudienceIdeasRow, AUDIENCE_BASIS, competitorAudiences, type CompetitorReachRow, type CompetitorTargetingRow, sawFor, shortName, sizeWords, USER_KINDS } from "@ma/core";
+import { type AdMessage, type AdPlan, agesWords, type AppUsers, type AudienceIdea, type AudienceIdeasRow, AUDIENCE_BASIS, competitorAudiences, type CompetitorReachRow, type CompetitorTargetingRow, sawFor, shortName, sizeWords, type TopAdsRow, USER_KINDS } from "@ma/core";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Working } from "@/components/spinner";
@@ -6,11 +6,12 @@ import { requireBrand } from "@/lib/auth";
 import { country, day, planCountries } from "../format";
 import { AdLinks, CONFIDENCE } from "../plans/[id]/analysis";
 import { ReachNotes, ReachTable } from "../reach";
-import { AddAudienceForm, AdsForAudienceForm, ReadAgainForm, SuggestAudiencesForm } from "./forms";
+import { AddAudienceForm, AdsForAudienceForm, ReadAgainForm, SuggestAudiencesForm, TopAdsForm } from "./forms";
+import { TopAdsResults } from "./top-ads";
 
 export default async function AdsAudiencesPage() {
   const { supabase, brand } = await requireBrand();
-  const [competitors, targeting, reach, places, ideas, plans, ours, jobs] = await Promise.all([
+  const [competitors, targeting, reach, places, ideas, plans, ours, tops, jobs] = await Promise.all([
     supabase.from("ads_competitors").select("id, name").eq("brand_id", brand.id).eq("status", "confirmed").order("created_at").limit(500).returns<{ id: string; name: string }[]>(),
     supabase.from("ads_competitor_targeting").select("*").eq("brand_id", brand.id).returns<CompetitorTargetingRow[]>(),
     supabase.from("ads_competitor_reach").select("*").eq("brand_id", brand.id).returns<CompetitorReachRow[]>(),
@@ -18,9 +19,10 @@ export default async function AdsAudiencesPage() {
     supabase.from("ads_audience_ideas").select("*").eq("brand_id", brand.id).maybeSingle<AudienceIdeasRow>(),
     supabase.from("ad_plans").select("market").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(1).returns<Pick<AdPlan, "market">[]>(),
     supabase.from("audiences").select("name").eq("brand_id", brand.id).returns<{ name: string }[]>(),
+    supabase.from("ads_top_ads").select("*").eq("brand_id", brand.id).returns<TopAdsRow[]>(),
     supabase.from("jobs").select("id").eq("type", "ads_sync_library").eq("payload->>brand_id", brand.id).in("status", ["queued", "running"]).limit(1).returns<{ id: number }[]>(),
   ]);
-  const error = competitors.error ?? targeting.error ?? reach.error ?? places.error ?? ideas.error ?? plans.error ?? ours.error;
+  const error = competitors.error ?? targeting.error ?? reach.error ?? places.error ?? ideas.error ?? plans.error ?? ours.error ?? tops.error;
   if (error) throw new Error(error.message);
 
   const all = competitorAudiences(competitors.data ?? [], targeting.data ?? [], reach.data ?? []);
@@ -36,10 +38,12 @@ export default async function AdsAudiencesPage() {
   const result = ideas.data?.result ?? null;
   const market = plans.data?.[0]?.market ?? null;
   const names = new Set((ours.data ?? []).map((a) => a.name));
+  const top = tops.data ?? [];
+  const searching = (n: number, kind: string) => top.some((t) => t.audience === n && t.kind === kind && t.running);
 
   return (
     <div className="space-y-6">
-      {(running || reading) && <AutoRefresh ms={5000} />}
+      {(running || reading || top.some((t) => t.running)) && <AutoRefresh ms={5000} />}
       <section className="card space-y-4">
         <h2 className="font-semibold">Who competitors target</h2>
         {known.length === 0 ? (
@@ -109,8 +113,10 @@ export default async function AdsAudiencesPage() {
       {result && (
         <ol className="space-y-4">
           {result.audiences.map((a) => (
-            <Suggestion key={a.n} a={a} messages={result.messages} users={result.users ?? []} added={names.has(a.name)}>
+            <Suggestion key={a.n} a={a} messages={result.messages} users={result.users ?? []} added={names.has(a.name)} found={<TopAdsResults a={a} rows={top} market={market} countries={planCountries()} />}>
               <AdsForAudienceForm a={a} market={market} countries={planCountries()} />
+              {!running && !searching(a.n, "any") && <TopAdsForm a={a} kind="any" label="Find top rated ad" />}
+              {!running && !searching(a.n, "ai") && <TopAdsForm a={a} kind="ai" label="Find top rated AI ad" />}
             </Suggestion>
           ))}
         </ol>
@@ -157,7 +163,7 @@ function Users({ users, silent }: { users: AppUsers[]; silent: string[] }) {
   );
 }
 
-function Suggestion({ a, messages, users, added, children }: { a: AudienceIdea; messages: AdMessage[]; users: AppUsers[]; added: boolean; children: React.ReactNode }) {
+function Suggestion({ a, messages, users, added, found, children }: { a: AudienceIdea; messages: AdMessage[]; users: AppUsers[]; added: boolean; found: React.ReactNode; children: React.ReactNode }) {
   const saw = sawFor(a.messages, messages);
   const say = users.flatMap((u) => u.traits.filter((t) => a.users?.includes(t.n)).map((t) => ({ ...t, app: u.app })));
   return (
@@ -214,6 +220,7 @@ function Suggestion({ a, messages, users, added, children }: { a: AudienceIdea; 
         {children}
         {added ? <p className="py-1.5 text-zinc-500">In your <Link href="/audiences" className="underline">audiences</Link>. Add its pain points there.</p> : <AddAudienceForm a={a} />}
       </div>
+      {found}
     </li>
   );
 }

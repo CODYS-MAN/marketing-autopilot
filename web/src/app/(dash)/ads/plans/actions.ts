@@ -1,5 +1,5 @@
 "use server";
-import { adAccountId, type AdDraft, type AdDraftObject, type AdPlan, draftLocked, MAX_IDEAS, MAX_PICKED, parseAppStoreLink, PLAN_COUNTRIES, PLAN_CURRENCIES } from "@ma/core";
+import { adAccountId, type AdDraft, type AdDraftObject, type AdPlan, type AudienceIdeasRow, audienceText, draftLocked, MAX_IDEAS, MAX_PICKED, parseAppStoreLink, PLAN_COUNTRIES, PLAN_CURRENCIES, type TopAdsRow } from "@ma/core";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -190,6 +190,42 @@ export async function suggestAds(_prev: ActionResult, form: FormData): Promise<A
       // As with a plan: the page of the list offers to start again if this didn't work.
       await start(ctx, "ads_plan_ideas", id, form.get("fresh") === "on" ? { fresh: true } : {}).catch((e: Error) => console.error("ads not queued", e.message));
     }
+  } catch (e) {
+    return { error: messageOf(e) };
+  }
+  redirect(`/ads/plans/${id}`);
+}
+
+/** Starts a list with versions of our own of an ad that was found for a suggested audience. */
+export async function makeVersions(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  let id: string;
+  try {
+    const ctx = await requireBrand();
+    const v = z.object({
+      audience: whole("Audience", 1, 100),
+      kind: z.enum(["any", "ai"]),
+      watch: z.string().max(500),
+      market: Fields.shape.market,
+      seen: z.string().trim().max(1000, "Keep the description under 1,000 characters"),
+    }).parse({ audience: form.get("audience"), kind: form.get("kind"), watch: form.get("watch"), market: form.get("market") ?? "", seen: form.get("seen") ?? "" });
+    await needBasics(ctx);
+    const [ideas, row] = await Promise.all([
+      ctx.supabase.from("ads_audience_ideas").select("result").eq("brand_id", ctx.brand.id).maybeSingle<Pick<AudienceIdeasRow, "result">>(),
+      ctx.supabase.from("ads_top_ads").select("result").eq("brand_id", ctx.brand.id).eq("audience", v.audience).eq("kind", v.kind).maybeSingle<Pick<TopAdsRow, "result">>(),
+    ]);
+    fail(ideas.error ?? row.error);
+    const top = row.data?.result?.ads.find((a) => a.watch === v.watch);
+    const a = ideas.data?.result?.audiences.find((x) => x.n === v.audience && x.name === row.data?.result?.audience);
+    if (!top || !a) throw new Error("This ad is no longer in the list. Reload the page.");
+    const { data, error } = await ctx.supabase.from("ad_plans").insert({
+      brand_id: ctx.brand.id, kind: "ads", running: "ideas", market: v.market, audience: audienceText(a), age_min: a.age_min, age_max: a.age_max, interests: a.interests ?? [],
+      top_ad: { audience: v.audience, kind: v.kind, watch: top.watch, advertiser: top.message.competitor, seen: v.seen },
+    }).select("id").single<{ id: string }>();
+    fail(error);
+    id = data!.id;
+    await audit(ctx, "ad_versions_started", id, { advertiser: top.message.competitor });
+    // As with every list: its page offers to start again if this didn't work.
+    await start(ctx, "ads_plan_ideas", id).catch((e: Error) => console.error("versions not queued", e.message));
   } catch (e) {
     return { error: messageOf(e) };
   }

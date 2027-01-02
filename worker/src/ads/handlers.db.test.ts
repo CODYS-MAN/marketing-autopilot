@@ -69,6 +69,8 @@ describe.skipIf(!url || !key)("ads jobs on a local database", () => {
       platform: "meta",
       findAdvertisers: async (t) => (libraryCalls.push(`find ${t}`), pages),
       listAds: async (ids) => (libraryCalls.push(`list ${ids.join()}`), ads),
+      searchVideos: async () => ({ ok: true, data: [] }),
+      runningAds: async () => ({ ok: true, data: [] }),
     };
     deps = {
       db,

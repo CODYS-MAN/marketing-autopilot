@@ -15,12 +15,12 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   <div className="sm:grid sm:grid-cols-[8.5rem_1fr] sm:gap-3"><dt className="text-zinc-500">{label}</dt><dd className="min-w-0 break-words">{children}</dd></div>
 );
 
-export function AnalysisSection({ a, brand, title = "1. What competitors do" }: { a: PlanAnalysis; brand: string; title?: string }) {
+export function AnalysisSection({ a, brand, title = "1. What competitors do", patterns = "The strongest patterns" }: { a: PlanAnalysis; brand: string; title?: string; patterns?: string }) {
   return (
     <section className="card space-y-6">
       <h3 className="font-semibold">{title}</h3>
       <div className="space-y-4">
-        <h4 className="text-sm font-medium">The strongest patterns</h4>
+        <h4 className="text-sm font-medium">{patterns}</h4>
         {a.patterns.length === 0 && <p className="text-sm text-zinc-500">No pattern is strong enough to name. More competitors with more ads would help.</p>}
         <ol className="space-y-4">
           {a.patterns.map((p, i) => (

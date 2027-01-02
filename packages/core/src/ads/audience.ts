@@ -77,7 +77,11 @@ export function peopleWords(p: ReachedPeople): string {
   return `${percent(p.mostly.share)} aged ${groupWords(p.mostly.from, p.mostly.to)}${p.women === null ? "" : `, ${percent(p.women)} women`}`;
 }
 
-/** Share of the people an ad reached who are in these ages. The ages have to be the edges of Meta's groups. */
+/** How many of the people an ad reached are in these ages. The ages have to be the edges of Meta's groups. */
+export const peopleWithin = (reach: ReachByAge, from: number, to: number): number =>
+  AGE_GROUPS.filter((age) => first(age) >= from && (last(age) ?? 65) <= to).reduce((n, age) => n + sum(reach[age]), 0);
+
+/** The same as a share. */
 export function shareWithin(p: ReachedPeople, from: number, to: number): number {
   return p.ages.filter(({ age }) => first(age) >= from && (last(age) ?? 65) <= to).reduce((n, a) => n + a.share, 0);
 }

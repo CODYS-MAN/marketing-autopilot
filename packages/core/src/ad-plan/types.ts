@@ -40,6 +40,8 @@ export interface AdPlan extends Omit<AdPlanInput, keyof PlanMoney> {
   picked: number[] | null;
   /** From the suggested audience it was started with. */
   interests: Interest[];
+  /** The ad of somebody else this list makes versions of; null for an ordinary list. */
+  top_ad: TopAdRef | null;
   created_at: string;
 }
 
@@ -319,4 +321,63 @@ export interface AudienceIdeasRow {
   result: AudienceIdeas | null;
   last_error: string | null;
   written_at: string | null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Top ads for an audience (supabase/migrations/20261231000003_ads_top_ads.sql)
+// ---------------------------------------------------------------------------------------------
+
+/** any = every video ad. ai = only those that say they were made with AI. */
+export type TopKind = "any" | "ai";
+
+export interface TopAd {
+  n: number;
+  /** The ad with everything that says the same. Its number is that of this list. */
+  message: AdMessage;
+  /** What its text says, if that isn't in English. */
+  english: string;
+  /** What the link of the ad shows, e.g. "bepresentapp.com". */
+  site: string;
+  /** The version that reached the most people of these ages, on Meta's public page. */
+  watch: string;
+  /** People of the audience's ages it reached; null if Meta doesn't say. */
+  in_ages: number | null;
+  why: string;
+  keep: string;
+  change: string;
+  /** says = its text says so. maybe = the words are in its picture or sound, where they may describe the product. */
+  ai: "says" | "maybe" | null;
+  /** Word for word from the ad, or the words that were looked for. */
+  ai_words: string;
+}
+
+export interface TopAds {
+  /** Name of the audience: a new list of audiences reuses the numbers. */
+  audience: string;
+  ads: TopAd[];
+  /** Different ads the search went through, and their advertisers. */
+  looked: { ads: number; advertisers: number };
+  /** What was searched for. */
+  words: string[];
+  note: string;
+}
+
+export interface TopAdsRow {
+  brand_id: string;
+  audience: number;
+  kind: TopKind;
+  running: boolean;
+  result: TopAds | null;
+  last_error: string | null;
+  written_at: string | null;
+}
+
+export interface TopAdRef {
+  audience: number;
+  kind: TopKind;
+  /** TopAd.watch: finds the ad again, whatever its number is by then. */
+  watch: string;
+  advertiser: string;
+  /** What happens in the video, told by somebody who watched it. */
+  seen: string;
 }

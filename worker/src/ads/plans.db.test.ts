@@ -362,6 +362,53 @@ describe.skipIf(!url || !key)("ad plans on a local database", () => {
     await expect(handleAdsPlanIdeas(deps, { ...job(), like: 99 })).rejects.toThrow("no longer exists");
   });
 
+  describe("versions of one ad that was found for an audience", () => {
+    const WATCH = "https://www.facebook.com/ads/library/?id=555";
+    const message = { n: 1, competitor_id: "page:9", competitor: "BePresent", platform: "meta", text: "You open your phone for one minute and it is midnight", hook: "", ads: 3, running: 1, first_started: "2026-10-01", last_started: "2026-11-01", longest_days: 60, longest_so_far: true, relaunches: 0, reach: 9000, people: {}, countries: ["GB"], formats: { video: 3 }, cta: "", landing_url: "", examples: [{ id: "555", url: WATCH, format: "video", started_on: "2026-10-01", days: 60, has_hook: false }], angle: "", offer: "" };
+    const top = { n: 1, message, english: "", site: "", watch: WATCH, in_ages: 8000, why: "It has run for 60 days", keep: "Opens with a late evening", change: "Our student", ai: null, ai_words: "" };
+    const start = async (kind: "any" | "ai" = "any", watch = WATCH) => {
+      check(await db.from("ads_top_ads").upsert({ brand_id: brandId, audience: 1, kind, result: { audience: "Students", ads: [{ ...top }], looked: { ads: 1, advertisers: 1 }, words: [], note: "" } }).select("audience"));
+      planId = (check(await db.from("ad_plans").insert({ brand_id: brandId, created_by: userId, kind: "ads", market: "US", audience: "Students", running: "ideas", top_ad: { audience: 1, kind, watch, advertiser: "BePresent", seen: "She puts the phone in a drawer and smiles at it" } }).select("id").single()) as { id: string }).id;
+      answers = [{ summary: "Built on one ad.", ads: [suggested("ai", "A"), suggested(kind === "ai" ? "ai" : "ugc", "B"), suggested("ai", "C")] }];
+    };
+
+    it("writes three from that ad and what somebody saw, without reading all ads first", async () => {
+      await start();
+      await handleAdsPlanIdeas(deps, job());
+      expect(asked).toHaveLength(1);
+      const text = String(asked[0]!.messages[0]!.content);
+      for (const part of ["You open your phone for one minute", "She puts the phone in a drawer", "Opens with a late evening"]) expect(text).toContain(part);
+      expect(text).not.toContain("Five more minutes");
+      expect(await plan()).toMatchObject({ running: null, last_error: null, ideas: [{ n: 1 }, { n: 2 }, { n: 3 }], analysis: { messages: [{ competitor: "BePresent" }], read: { competitors: 1 } } });
+      expect(check(await db.from("ad_plan_runs").select("kind").eq("brand_id", brandId))).toEqual([{ kind: "ideas" }]);
+      // Three variations of one of them work as in every list.
+      answers = [{ summary: "", ads: [suggested("ugc", "D"), suggested("ugc", "E"), suggested("ugc", "F")] }];
+      await handleAdsPlanIdeas(deps, { ...job(), like: 2 });
+      expect((await plan()).ideas).toHaveLength(6);
+    });
+    it("makes AI ads out of an AI ad", async () => {
+      await start("ai");
+      await handleAdsPlanIdeas(deps, job());
+      expect(asked).toHaveLength(1);
+      expect((await plan()).ideas!.map((i) => i.kind)).toEqual(["ai", "ai", "ai"]);
+    });
+    it("is never mistaken for a reading of all ads by an ordinary list", async () => {
+      await start();
+      check(await db.from("ad_plans").update({ market: "US" }).eq("id", planId).select("id"));
+      await handleAdsPlanIdeas(deps, job());
+      asked = [];
+      await suggest();
+      await handleAdsPlanIdeas(deps, job());
+      expect(asked).toHaveLength(2);
+      expect(await plan()).toMatchObject({ analysis: { messages: [{ competitor: "Opal" }] } });
+    });
+    it("stops when the ad is gone, before it costs anything", async () => {
+      await start("any", "https://www.facebook.com/ads/library/?id=1");
+      await expect(handleAdsPlanIdeas(deps, job())).rejects.toThrow("no longer in the list of top ads");
+      expect(asked).toHaveLength(0);
+    });
+  });
+
   it("keeps the analysis when writing the ads fails, so a second try is cheap", async () => {
     await suggest();
     answers = [];

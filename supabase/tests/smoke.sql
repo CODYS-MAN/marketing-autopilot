@@ -413,6 +413,14 @@ insert into ads_audience_ideas (brand_id, running) select v, true from ids where
   on conflict (brand_id) do update set brand_id = excluded.brand_id, running = excluded.running;
 insert into jobs (type, payload) select 'ads_suggest_audiences', jsonb_build_object('brand_id', v) from ids where k = 'brand';
 select pg_temp.check((select count(*) from ads_audience_ideas) = 1, 'a member can ask for audiences');
+insert into ads_top_ads (brand_id, audience, kind, running) select v, 1, 'ai', true from ids where k = 'brand'
+  on conflict (brand_id, audience, kind) do update set brand_id = excluded.brand_id, audience = excluded.audience, kind = excluded.kind, running = excluded.running;
+insert into jobs (type, payload) select 'ads_find_top_ads', jsonb_build_object('brand_id', v, 'audience', 1, 'kind', 'ai') from ids where k = 'brand';
+select pg_temp.check((select count(*) from ads_top_ads) = 1, 'a member can search for top ads');
+select pg_temp.expect_error($$insert into ads_top_ads (brand_id, audience, kind) select v, 1, 'best' from ids where k = 'brand'$$, 'there are two kinds of top ads');
+insert into ad_plans (brand_id, kind, market, audience, running, top_ad) select v, 'ads', 'US', 'Versions', 'ideas', '{"audience": 1, "kind": "ai", "watch": "x", "advertiser": "y", "seen": ""}' from ids where k = 'brand';
+select pg_temp.check((select count(*) from ad_plans where top_ad is not null) = 1, 'a member can start versions of an ad');
+select pg_temp.expect_error($$insert into ad_plans (brand_id, kind, market, audience, top_ad) select v, 'ads', 'US', 'x', '[]' from ids where k = 'brand'$$, 'the ad to make versions of is an object');
 select pg_temp.as_service();
 update ad_plans set scripts = '{}', running = null;
 select pg_temp.as_user_email('00000000-0000-0000-0000-00000000000b', 'b@test.local');
@@ -420,6 +428,9 @@ select pg_temp.check((select count(*) from ad_plans) + (select count(*) from ad_
 select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_plan_analysis', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot start an analysis');
 select pg_temp.check((select count(*) from ads_audience_ideas) + (select count(*) from ads_competitor_reach) + (select count(*) from ads_competitor_targeting) = 0, 'non-members see nothing of the audiences');
 select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_suggest_audiences', jsonb_build_object('brand_id', v) from ids where k = 'brand'$$, 'non-members cannot ask for audiences');
+select pg_temp.check((select count(*) from ads_top_ads) = 0, 'non-members see no top ads');
+select pg_temp.expect_error($$insert into ads_top_ads (brand_id, audience, kind) select v, 2, 'any' from ids where k = 'brand'$$, 'non-members cannot mark a search');
+select pg_temp.expect_error($$insert into jobs (type, payload) select 'ads_find_top_ads', jsonb_build_object('brand_id', v, 'audience', 1, 'kind', 'any') from ids where k = 'brand'$$, 'non-members cannot search for top ads');
 select pg_temp.check(not check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'non-members cannot check a draft');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 select pg_temp.check(check_ad_draft((select v from ids where k = 'ad_plan'), '2027-01-04'), 'a member starts the check');
@@ -502,7 +513,7 @@ insert into expected_grants values
   ('ad_plans.brand_id', 'INSERT'), ('ad_plans.chosen', 'UPDATE'), ('ad_plans.currency', 'INSERT,UPDATE'),
   ('ad_plans.daily_budget', 'INSERT,UPDATE'), ('ad_plans.days', 'INSERT,UPDATE'), ('ad_plans.earlier_results', 'INSERT,UPDATE'),
   ('ad_plans.interests', 'INSERT,UPDATE'), ('ad_plans.kind', 'INSERT'), ('ad_plans.last_error', 'UPDATE'), ('ad_plans.market', 'INSERT,UPDATE'), ('ad_plans.notes', 'INSERT,UPDATE'),
-  ('ad_plans.picked', 'UPDATE'), ('ad_plans.running', 'INSERT,UPDATE'),
+  ('ad_plans.picked', 'UPDATE'), ('ad_plans.running', 'INSERT,UPDATE'), ('ad_plans.top_ad', 'INSERT'),
   ('ads_competitor_counts', 'SELECT'), ('ads_competitor_countries', 'SELECT'), ('ads_competitor_reach', 'SELECT'), ('ads_competitor_targeting', 'SELECT'),
   ('ads_audience_ideas', 'SELECT'), ('ads_audience_ideas.brand_id', 'INSERT,UPDATE'), ('ads_audience_ideas.running', 'INSERT,UPDATE'),
   ('ads_competitor_identities', 'DELETE,INSERT,SELECT,UPDATE'), ('ads_competitor_summaries', 'SELECT'),
@@ -515,6 +526,7 @@ insert into expected_grants values
   ('ads_library_sync_latest', 'SELECT'), ('ads_library_syncs', 'SELECT'),
   ('ads_settings', 'SELECT'), ('ads_settings.brand_id', 'INSERT,UPDATE'),
   ('ads_settings.finding_competitors', 'INSERT,UPDATE'), ('ads_settings.website', 'INSERT,UPDATE'),
+  ('ads_top_ads', 'SELECT'), ('ads_top_ads.audience', 'INSERT,UPDATE'), ('ads_top_ads.brand_id', 'INSERT,UPDATE'), ('ads_top_ads.kind', 'INSERT,UPDATE'), ('ads_top_ads.running', 'INSERT,UPDATE'),
   ('audiences', 'DELETE,INSERT,SELECT,UPDATE'),
   ('audit_log', 'INSERT,SELECT'), ('audit_log_id_seq', 'SELECT,USAGE'),
   ('blog_articles', 'DELETE,INSERT,SELECT,UPDATE'),
@@ -613,6 +625,8 @@ select pg_temp.expect_denied($$update ads_library_ads set reach_eu = 5$$, 'membe
 select pg_temp.expect_denied($$update ad_plans set analysis = '{}'$$, 'members cannot rewrite an analysis');
 select pg_temp.expect_denied($$update ad_plans set ideas = '[]'$$, 'members cannot rewrite the suggested ads');
 select pg_temp.expect_denied($$update ads_audience_ideas set result = '{}'$$, 'members cannot rewrite suggested audiences');
+select pg_temp.expect_denied($$update ads_top_ads set result = '{}'$$, 'members cannot rewrite top ads');
+select pg_temp.expect_denied($$update ad_plans set top_ad = '{}'$$, 'members cannot change what versions were made from');
 select pg_temp.expect_denied($$update ads_library_ads set reach_by_age = '{}'$$, 'members cannot change whom an ad reached');
 select pg_temp.expect_denied($$update ad_drafts set status = 'ready'$$, 'members cannot unblock a draft');
 select pg_temp.expect_denied($$delete from ad_draft_objects$$, 'members cannot delete what was sent to Meta');

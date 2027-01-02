@@ -1,5 +1,5 @@
 import "server-only";
-import type { AdsCompetitor } from "@ma/core";
+import type { AdsCompetitor, TopKind } from "@ma/core";
 import type { requireBrand } from "./auth";
 
 type Ctx = Awaited<ReturnType<typeof requireBrand>>;
@@ -15,6 +15,13 @@ export async function enqueueAds(ctx: Ctx, type: AdsJob, competitorId?: string, 
     dedupe_key: `${key}:${competitorId ?? ctx.brand.id}`,
     max_attempts: 3,
   });
+  if (error && !error.message.includes("duplicate key")) throw new Error(error.message);
+  return !error;
+}
+
+/** One search per audience and kind at a time. False if it's already queued or running. */
+export async function enqueueTopAds(ctx: Ctx, audience: number, kind: TopKind): Promise<boolean> {
+  const { error } = await ctx.supabase.from("jobs").insert({ type: "ads_find_top_ads", payload: { brand_id: ctx.brand.id, audience, kind }, dedupe_key: `ads-top:${ctx.brand.id}:${audience}:${kind}`, max_attempts: 3 });
   if (error && !error.message.includes("duplicate key")) throw new Error(error.message);
   return !error;
 }

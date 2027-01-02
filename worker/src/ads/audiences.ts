@@ -52,6 +52,8 @@ export async function handleAdsSuggestAudiences(deps: PlanDeps, job: { brand_id:
   const list = checkedAudiences(answer, context);
   if (list.audiences.length === 0) throw new Error("Claude suggested no audience. Try again.");
   const result = await withInterests(deps, brand.id, list, termsOf(answer, list.audiences));
+  // Their numbers start again, so what was found for the old ones would stand under the wrong people.
+  must(await db.from("ads_top_ads").delete().eq("brand_id", brand.id).select("audience"), "ads_top_ads");
   must(
     await db.from("ads_audience_ideas").upsert({ brand_id: brand.id, running: false, result, last_error: null, written_at: (deps.now?.() ?? new Date()).toISOString() }, { onConflict: "brand_id" }).select("brand_id"),
     "ads_audience_ideas",

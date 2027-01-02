@@ -106,6 +106,38 @@ describe("Meta Ad Library", () => {
     await expect(ask(graphError(100))).rejects.toThrow(/code 100/);
   });
 
+  describe("searching everybody's videos", () => {
+    const q = (phrase: string, o = {}) => ({ phrases: [phrase], ...o });
+    it("asks for the exact words, videos only, within the days", async () => {
+      const { lib, calls } = library(() => ({ body: { data: [{ id: "1", page_id: "5", page_name: "P", ad_creative_bodies: ["Hi"] }], paging: { cursors: { after: "x" }, next: "yes" } } }));
+      const r = await lib.searchVideos([{ phrases: ["made with AI", "exam"], from: "2026-12-01", to: "2026-12-20" }]);
+      // Meta gives one ad at a time here and always has more: that must not go on for ever.
+      expect(calls).toHaveLength(5);
+      expect(Object.fromEntries(calls[0]!)).toMatchObject({ search_terms: "made with AI, exam", search_type: "KEYWORD_EXACT_PHRASE", media_type: "VIDEO", ad_active_status: "ALL", ad_delivery_date_min: "2026-12-01", ad_delivery_date_max: "2026-12-20" });
+      expect(calls[0]!.get("fields")).not.toContain("snapshot");
+      expect(r.ok && r.data[0]!.ad).toMatchObject({ external_id: "1", format: "video", bodies: ["Hi"] });
+    });
+    it("lists an ad once with every search that found it, and guesses whether it runs", async () => {
+      const { lib } = library((p) => ({ body: { data: [{ id: "1" }, ...(p.get("search_terms") === "a" ? [{ id: "2", ad_delivery_stop_time: "2026-12-20" }, { id: "3", ad_delivery_stop_time: "2026-12-26" }] : [])] } }));
+      const r = await lib.searchVideos([q("a"), q("b")]);
+      expect(r.ok && r.data.map((f) => [f.ad.external_id, f.ad.active, f.queries.length])).toEqual([["1", true, 2], ["2", false, 1], ["3", true, 1]]);
+    });
+    it("skips a search that fails, but not all of them, and stops when Meta says so", async () => {
+      const some = library((p) => (p.get("search_terms") === "a" ? { status: 503, body: {} } : { body: { data: [{ id: "1" }] } }));
+      expect(await some.lib.searchVideos([q("a"), q("b")])).toMatchObject({ ok: true, data: [{ ad: { external_id: "1" } }] });
+      expect(await library(() => ({ status: 503, body: {} })).lib.searchVideos([q("a"), q("b")])).toMatchObject({ ok: false, reason: "temporary" });
+      const limited = library(() => graphError(613));
+      expect(await limited.lib.searchVideos(Array.from({ length: 40 }, (_, i) => q(`w${i}`)))).toMatchObject({ ok: false, reason: "rate_limited" });
+      expect(limited.calls.length).toBeLessThanOrEqual(5);
+    });
+    it("asks ten Pages at a time which ads are running", async () => {
+      const { lib, calls } = library((p) => ({ body: { data: [{ id: p.get("search_page_ids")! }] } }));
+      const r = await lib.runningAds(Array.from({ length: 11 }, (_, i) => String(i)));
+      expect(r.ok && r.data).toEqual(["[0,1,2,3,4,5,6,7,8,9]", "[10]"]);
+      expect(calls.every((c) => c.get("ad_active_status") === "ACTIVE")).toBe(true);
+    });
+  });
+
   it("never lets the token out", async () => {
     const net = await library(() => new Error(`fetch failed https://graph.facebook.com/?access_token=${TOKEN}`)).lib.listAds(["1"]);
     const api = await library(() => graphError(190, `Bad token ${TOKEN}`)).lib.listAds(["1"]);

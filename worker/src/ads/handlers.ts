@@ -85,10 +85,10 @@ async function enqueue(db: Db, type: string, payload: CompetitorJob & { page_onl
 // The library, with the connection's state kept up to date
 // ---------------------------------------------------------------------------------------------
 
-type Library = { provider: AdLibraryProvider; connection: AdsConnection | null };
+export type Library = { provider: AdLibraryProvider; connection: AdsConnection | null };
 
 /** The brand's ad library: ready, not connected (null), or closed until a certain time. */
-async function openLibrary(deps: AdsDeps, brandId: string): Promise<Library | { waitUntil: Date } | null> {
+export async function openLibrary(deps: AdsDeps, brandId: string): Promise<Library | { waitUntil: Date } | null> {
   if (deps.sample) return { provider: deps.sample, connection: null };
   const { db } = deps;
   const c = must(
@@ -115,7 +115,7 @@ async function needsLogin(db: Db, id: string, message: string) {
 }
 
 /** One call at a time per connection, and what the answer means for the connection. */
-async function ask<T>(deps: AdsDeps, lib: Library, call: (p: AdLibraryProvider) => Promise<ProviderResult<T>>): Promise<ProviderResult<T>> {
+export async function ask<T>(deps: AdsDeps, lib: Library, call: (p: AdLibraryProvider) => Promise<ProviderResult<T>>): Promise<ProviderResult<T>> {
   const r = await withLock(`ads-library:${lib.connection?.id ?? "sample"}`, () => call(lib.provider));
   if (r.ok || !lib.connection) return r;
   if (r.reason === "rate_limited") {

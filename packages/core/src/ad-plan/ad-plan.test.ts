@@ -320,6 +320,9 @@ describe("suggested ads", () => {
     expect(at("## 2. Setup in Meta Ads")).toBeLessThan(at("## 3. What competitors do"));
     for (const part of ["### 1. Unlock the evening (picked)", "Needs an AI label", "Filming brief:", "Prompts:"]) expect(text).toContain(part);
     expect(planDocument({ brand: "F", plan: { ...ads, ideas: null } })).toContain("aren't written yet");
+    const versions = planDocument({ brand: "F", plan: { ...ads, top_ad: { audience: 1, kind: "any", watch: "w", advertiser: "AppBlock", seen: "" } } });
+    for (const part of ["# Our versions of an ad by AppBlock for F", "The ad by AppBlock", "What we take over"]) expect(versions).toContain(part);
+    expect(versions).not.toContain("What competitors do");
   });
 });
 

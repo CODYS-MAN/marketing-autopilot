@@ -103,7 +103,7 @@ The **Ads** page collects competitors and the ads they show, and turns them into
 
 ### Audiences of ads
 
-**Ads → Audiences** answers three questions. The code is in `packages/core/src/ads/audience.ts` (counting) and in `users.ts`, `audiences.ts` and `interests.ts` of `packages/core/src/ad-plan/` (Claude).
+**Ads → Audiences** answers three questions, and finds ads worth learning from for each audience. The code is in `packages/core/src/ads/audience.ts` (counting) and in `users.ts`, `audiences.ts` and `interests.ts` of `packages/core/src/ad-plan/` (Claude).
 
 1. **Who competitors target.** The Meta Ad Library gives the ages, gender and places a company chose, and the people its ads reached by age and gender (EU, UK and Brazil only). Each refresh saves them with the ad (`ads_library_ads.targeting` and `reach_by_age`), and two views add them up per competitor. Most companies leave their choice wide, so whom the ads reached says more. Interests, customer lists and results aren't public.
 2. **Who their users are.** Part of the `ads_suggest_audiences` job: it reads the App Store reviews of competitors (the same apps as pain points from reviews), those that say something about the writer first, and Claude collects who the writers are, what they're into, what they want and what gets in their way. Code keeps a finding only if at least two reviews of that app show it and a quote really stands in one of them, and drops private matters such as health or religion. Reviews themselves aren't stored. Without reviews the job goes on with the ads alone.
@@ -113,7 +113,13 @@ The **Ads** page collects competitors and the ads they show, and turns them into
 
 **Suggest ads for them** starts a list of ads with that audience, its ages and its interests (`ad_plans.interests`). They can be unticked before the campaign's setup is shown, and a draft in Meta Ads uses those that are left. **Add to your audiences** copies it to the Audiences page, where posts take their topics from.
 
-Every workspace shares one Claude key, so `ADS_PLAN_RUNS_PER_DAY` limits the runs of each, audiences included.
+**Find top rated ad** and **Find top rated AI ad** search everybody's video ads in the Meta Ad Library for one suggested audience (`ads_find_top_ads`, `packages/core/src/ad-plan/top-ads.ts`). Claude chooses the words to search for, code searches (the year in parts, because Meta answers with the newest ads first), and competitors' saved ads join in. Meta publishes no ratings and no results, so the order comes from what it does publish, counted by code: people of the audience's ages reached, days running, versions, and whether it was brought back. Ads that hardly reached these ages are left out. Claude then throws out what doesn't fit and says what to take over. One list per audience and kind in `ads_top_ads`; new audiences delete them.
+
+Meta doesn't mark ads made with AI either: the API has no such field. The AI search looks for the words advertisers use to say so ("made with AI", "mit KI erstellt"). An ad **says** it's made with AI only if code finds that sentence in its text. If the words are in its picture or speech, they may describe the product, so it only **may be** made with AI.
+
+**Make our version** starts a list of three scripts from one of these ads (`ad_plans.top_ad`), with what a person wrote about its video, because the app can't see it. They take over the idea and the build-up. The check for copied words covers the ad's text and that description. Versions of an AI ad are AI videos too.
+
+Every workspace shares one Claude key, so `ADS_PLAN_RUNS_PER_DAY` limits the runs of each, audiences and versions included. Searches for top ads cost less and have a limit of their own, three times as high.
 
 Setup: [docs/SETUP.md](docs/SETUP.md) → 9.
 

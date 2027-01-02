@@ -19,10 +19,11 @@ const howTo = (c: Pick<PlanConcept, "brief" | "prompts">): string[] => [
 ];
 
 /** What was seen, apart from what was concluded. */
-function competitorsPart(a: PlanAnalysis, brand: string, number: number): string[] {
+function competitorsPart(a: PlanAnalysis, brand: string, number: number, top?: string): string[] {
   const out: string[] = [];
-  out.push(`## ${number}. What competitors do`, `Read: ${a.read.ads.toLocaleString("en-US")} ads of ${a.read.competitors} competitors${a.read.from ? `, started between ${a.read.from} and ${a.read.to}` : ""}.`);
-  out.push("### The strongest patterns");
+  if (top) out.push(`## ${number}. The ad by ${top}`, "Our ads take over its idea, not its words or pictures.");
+  else out.push(`## ${number}. What competitors do`, `Read: ${a.read.ads.toLocaleString("en-US")} ads of ${a.read.competitors} competitors${a.read.from ? `, started between ${a.read.from} and ${a.read.to}` : ""}.`);
+  out.push(top ? "### What we take over" : "### The strongest patterns");
   a.patterns.forEach((p, i) => {
     const saw = sawFor(p.messages, a.messages);
     out.push([
@@ -82,7 +83,7 @@ export function planDocument(o: Whole): string {
   const list = plan.kind === "ads";
   const country = new Intl.DisplayNames("en", { type: "region" }).of(plan.market) ?? plan.market;
   const out: string[] = [
-    `# ${list ? "Ad ideas" : "Ad plan"} for ${o.brand}`,
+    `# ${plan.top_ad ? `Our versions of an ad by ${plan.top_ad.advertiser}` : list ? "Ad ideas" : "Ad plan"} for ${o.brand}`,
     `${country} · ${plan.audience}, ${ages(plan)}${hasMoney(plan) ? ` · ${plan.daily_budget} ${plan.currency} a day for ${plan.days} days (${planBudget(plan)} ${plan.currency} at most)` : ""}`,
   ];
   if (!a || (list && !plan.ideas)) return [...out, list ? "The ads aren't written yet." : "The analysis isn't finished yet."].join("\n\n");
@@ -92,7 +93,7 @@ export function planDocument(o: Whole): string {
     out.push("## 1. The ads", "The best fit comes first. That is a judgement: competitors' results aren't public.");
     for (const i of plan.ideas!) out.push(...ideaPart(i, a, !!plan.picked?.includes(i.n)));
     const setup = setupPart(o, 2);
-    out.push(...setup, ...competitorsPart(a, o.brand, setup.length ? 3 : 2));
+    out.push(...setup, ...competitorsPart(a, o.brand, setup.length ? 3 : 2, plan.top_ad?.advertiser));
     return `${out.join("\n\n")}\n`;
   }
 

@@ -68,7 +68,8 @@ export function messageFacts(m: AdMessage): string {
   ].filter(Boolean).join(" · ");
 }
 
-export function groupMessages(ads: PlanAd[], competitors: { id: string; name: string }[]): { messages: AdMessage[]; withoutText: number } {
+/** Every message with its ads: not sorted, not cut, not numbered. */
+export function messageGroups(ads: PlanAd[], competitors: { id: string; name: string }[]): { groups: { message: AdMessage; ads: PlanAd[] }[]; withoutText: number } {
   const names = new Map(competitors.map((c) => [c.id, shortName(c.name)]));
   const groups = new Map<string, PlanAd[]>();
   let withoutText = 0;
@@ -82,7 +83,7 @@ export function groupMessages(ads: PlanAd[], competitors: { id: string; name: st
     const key = `${a.competitor_id} ${a.platform} ${text}`;
     groups.set(key, [...(groups.get(key) ?? []), a]);
   }
-  const all = [...groups.values()].map((list): AdMessage => {
+  const all = [...groups.values()].map((list) => {
     const ranked = list.map((a) => ({ a, days: daysRunning(a) })).sort((x, y) => (y.days ?? 0) - (x.days ?? 0) || Number(y.a.active) - Number(x.a.active) || x.a.id.localeCompare(y.a.id));
     const first = ranked[0]!.a;
     const starts = list.map((a) => a.started_on).filter((d): d is string => !!d).sort();
@@ -93,7 +94,7 @@ export function groupMessages(ads: PlanAd[], competitors: { id: string; name: st
     const byCountry: Record<string, number> = {};
     for (const a of list) for (const c of adCountries(a)) byCountry[c] = (byCountry[c] ?? 0) + (a.reach_by_country[c] ?? 0);
     const pick = (f: (a: PlanAd) => string) => ranked.map((r) => squeeze(f(r.a))).find(Boolean) ?? "";
-    return {
+    const message: AdMessage = {
       n: 0,
       competitor_id: first.competitor_id,
       competitor: names.get(first.competitor_id)!,
@@ -117,8 +118,14 @@ export function groupMessages(ads: PlanAd[], competitors: { id: string; name: st
       angle: "",
       offer: "",
     };
+    return { message, ads: ranked.map((r) => r.a) };
   });
+  return { groups: all, withoutText };
+}
 
+export function groupMessages(ads: PlanAd[], competitors: { id: string; name: string }[]): { messages: AdMessage[]; withoutText: number } {
+  const { groups, withoutText } = messageGroups(ads, competitors);
+  const all = groups.map((g) => g.message);
   // Every competitor gets a fair share first, so one with 1,300 ads doesn't hide the others.
   const strongest = all.sort((a, b) => weight(b) - weight(a) || a.text.localeCompare(b.text));
   const taken = new Map<string, number>();
@@ -146,12 +153,15 @@ export function confidenceCap(messages: AdMessage[]): Confidence {
   return who > 1 || several ? "medium" : "low";
 }
 
+/** An ad out of a search has Meta's number and no row of its own, so nobody can describe its opening there. */
+const hasRow = (id: string) => !/^\d+$/.test(id);
+
 /** Video ads worth watching first: the strongest messages whose opening nobody has described yet. */
 export function toWatch(messages: AdMessage[], count = 5): { message: AdMessage; ad: AdMessage["examples"][number] }[] {
   return messages
     .filter((m) => !m.hook && (m.formats.video ?? 0) > 0)
     .flatMap((message) => {
-      const ad = message.examples.find((e) => e.format === "video" && e.url);
+      const ad = message.examples.find((e) => e.format === "video" && e.url && hasRow(e.id));
       return ad ? [{ message, ad }] : [];
     })
     .slice(0, count);

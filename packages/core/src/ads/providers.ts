@@ -31,12 +31,31 @@ export interface LibraryAds {
   incomplete: string | null;
 }
 
+/** One search among everybody's video ads. */
+export interface AdQuery {
+  /** The ad has to contain every one of them, word for word: in its text, its picture or what is said in it. */
+  phrases: string[];
+  /** Only ads that ran between these days (YYYY-MM-DD). */
+  from?: string;
+  to?: string;
+}
+
+export interface FoundAd {
+  ad: LibraryAd;
+  /** The searches that found it. */
+  queries: AdQuery[];
+}
+
 export interface AdLibraryProvider {
   id: "meta_ad_library" | "sample";
   platform: AdPlatform;
   findAdvertisers(name: string): Promise<ProviderResult<AdvertiserCandidate[]>>;
   /** All ads of the advertisers, running and past, as far back as the source goes. */
   listAds(advertiserIds: string[]): Promise<ProviderResult<LibraryAds>>;
+  /** Video ads of anybody. Whether one is still running is only a guess here: see runningAds. */
+  searchVideos(queries: AdQuery[]): Promise<ProviderResult<FoundAd[]>>;
+  /** The library's ids of the ads these advertisers are running now. */
+  runningAds(advertiserIds: string[]): Promise<ProviderResult<string[]>>;
 }
 
 /** What Meta's library covers. Shown wherever there are no ads, so "none" isn't read as "never advertises". */

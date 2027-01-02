@@ -1,5 +1,6 @@
 import {
   type AdIdea,
+  analysisOfTop,
   AdIdeasSchema,
   type AdDraft,
   type AdDraftObject,
@@ -47,8 +48,10 @@ import {
   scriptsRequest,
   scriptsSystem,
   setupFromPlan,
+  type TopAdsRow,
   shortName,
   variationsRequest,
+  versionsRequest,
   websiteHost,
   withoutCampaigns,
 } from "@ma/core";
@@ -106,12 +109,18 @@ async function refuseIfLocked(db: Db, planId: string) {
   if (draftLocked(must(draft, "ad_drafts"), must(objects, "ad_draft_objects") ?? [])) throw new PermanentJobError("This plan is already in Meta Ads. Start a new plan instead.");
 }
 
-/** Counts this run, or refuses it. */
-export async function countRun(deps: Pick<PlanDeps, "db" | "runsPerDay" | "now">, brandId: string, kind: "analysis" | "scripts" | "ideas" | "audiences") {
+/** A search for top ads costs a fraction of a run of a plan, so there may be more of them. */
+const SEARCHES_PER_RUN = 3;
+
+/** Counts this run, or refuses it. Searches for top ads have a limit of their own. */
+export async function countRun(deps: Pick<PlanDeps, "db" | "runsPerDay" | "now">, brandId: string, kind: "analysis" | "scripts" | "ideas" | "audiences" | "top_ads") {
   const since = new Date(nowOf(deps).getTime() - DAY_MS).toISOString();
-  const { count, error } = await deps.db.from("ad_plan_runs").select("id", { count: "exact", head: true }).eq("brand_id", brandId).gte("created_at", since);
+  const search = kind === "top_ads";
+  const runs = deps.db.from("ad_plan_runs").select("id", { count: "exact", head: true }).eq("brand_id", brandId).gte("created_at", since);
+  const { count, error } = await (search ? runs.eq("kind", "top_ads") : runs.neq("kind", "top_ads"));
   if (error) throw new Error(`ad_plan_runs: ${error.message}`);
-  if ((count ?? 0) >= deps.runsPerDay) throw new PermanentJobError(`This workspace has used its ${deps.runsPerDay} plan runs for the last 24 hours. Try again tomorrow.`);
+  const limit = search ? deps.runsPerDay * SEARCHES_PER_RUN : deps.runsPerDay;
+  if ((count ?? 0) >= limit) throw new PermanentJobError(`This workspace has used its ${limit} ${search ? "searches for top ads" : "plan runs"} for the last 24 hours. Try again tomorrow.`);
   must(await deps.db.from("ad_plan_runs").insert({ brand_id: brandId, kind, created_at: nowOf(deps).toISOString() }).select("id"), "ad_plan_runs");
 }
 
@@ -296,7 +305,7 @@ async function recentAnalysis(deps: PlanDeps, plan: AdPlan): Promise<{ analysis:
     return r.count ?? 0;
   };
   const [plans, rivals, manual, hooks] = await Promise.all([
-    deps.db.from("ad_plans").select("audience, analysis, analysed_at").eq("brand_id", plan.brand_id).eq("market", plan.market).gte("analysed_at", since).not("analysis", "is", null).order("analysed_at", { ascending: false }).limit(10).returns<{ audience: string; analysis: PlanAnalysis; analysed_at: string }[]>(),
+    deps.db.from("ad_plans").select("audience, analysis, analysed_at").eq("brand_id", plan.brand_id).eq("market", plan.market).is("top_ad", null).gte("analysed_at", since).not("analysis", "is", null).order("analysed_at", { ascending: false }).limit(10).returns<{ audience: string; analysis: PlanAnalysis; analysed_at: string }[]>(),
     deps.db.from("ads_competitors").select("id", { count: "exact", head: true }).eq("brand_id", plan.brand_id).eq("status", "confirmed"),
     ads().eq("provider", "manual"),
     ads().neq("hook", ""),
@@ -321,7 +330,15 @@ export async function handleAdsPlanIdeas(deps: PlanDeps, job: PlanJob & { like?:
   if (existing.length >= MAX_IDEAS) throw new PermanentJobError(`This list already has ${MAX_IDEAS} ads. Start a new one.`);
 
   let { analysis } = plan;
-  if (!analysis) {
+  if (!analysis && plan.top_ad) {
+    // The rest of the row was written by a person, so the ad itself comes from our own list.
+    const { audience, kind, watch } = plan.top_ad;
+    const row = must(await db.from("ads_top_ads").select("result").eq("brand_id", brand.id).eq("audience", audience).eq("kind", kind).maybeSingle<Pick<TopAdsRow, "result">>(), "ads_top_ads");
+    const top = row?.result?.ads.find((a) => a.watch === watch);
+    if (!top) throw new PermanentJobError("This ad is no longer in the list of top ads. Search again on the Audiences tab, and start from there.");
+    analysis = analysisOfTop(top, plan.market);
+    must(await db.from("ad_plans").update({ analysis, analysed_at: nowOf(deps).toISOString() }).eq("id", plan.id).select("id"), "ad_plans");
+  } else if (!analysis) {
     const recent = job.fresh ? null : await recentAnalysis(deps, plan);
     if (recent) analysis = { ...recent.analysis, summary: "", campaigns: [], first: 1, first_reason: "" };
     else {
@@ -338,14 +355,15 @@ export async function handleAdsPlanIdeas(deps: PlanDeps, job: PlanJob & { like?:
     db.from("ad_plans").select("ideas").eq("brand_id", brand.id).eq("kind", "ads").neq("id", plan.id).not("ideas", "is", null).order("created_at", { ascending: false }).limit(5).returns<{ ideas: AdIdea[] }[]>(),
   ]);
   const earlier = [...existing, ...(must(others, "ad_plans") ?? []).flatMap((p) => p.ideas)].slice(0, EARLIER);
-  const context: IdeasContext = { brand, analysis, ads: analysis.messages.map((m) => `${m.hook} ${m.text}`), like };
+  const top = like ? null : plan.top_ad;
+  const context: IdeasContext = { brand, analysis, ads: [...analysis.messages.map((m) => `${m.hook} ${m.text}`), ...(plan.top_ad?.seen ? [plan.top_ad.seen] : [])], like, top };
   const input = { input: plan, analysis, pains: (must(pains, "pain_points") ?? []).map((p) => p.description), earlier, cta: brand.cta };
   const answer = await askTwice(
     deps,
     {
       model: deps.model,
       system: ideasSystem(brand),
-      messages: [{ role: "user", content: like ? variationsRequest({ ...input, like }) : ideasRequest(input) }],
+      messages: [{ role: "user", content: like ? variationsRequest({ ...input, like }) : top ? versionsRequest({ ...input, top }) : ideasRequest(input) }],
       schema: AdIdeasSchema,
       effort: "medium",
       maxTokens: 32_000,

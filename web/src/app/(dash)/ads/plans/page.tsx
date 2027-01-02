@@ -7,7 +7,7 @@ import { requireBrand } from "@/lib/auth";
 import { ago, country, num, planCountries } from "../format";
 import { PlanForm } from "./forms";
 
-type Row = Pick<AdPlan, "id" | "kind" | "picked" | "market" | "audience" | "daily_budget" | "days" | "currency" | "running" | "last_error" | "analysed_at" | "chosen" | "created_at"> & { written_for: string | null; ad_drafts: Pick<AdDraft, "status">[] };
+type Row = Pick<AdPlan, "id" | "kind" | "top_ad" | "picked" | "market" | "audience" | "daily_budget" | "days" | "currency" | "running" | "last_error" | "analysed_at" | "chosen" | "created_at"> & { written_for: string | null; ad_drafts: Pick<AdDraft, "status">[] };
 
 function Status({ p }: { p: Row }) {
   if (p.running) return <Working>{p.running === "analysis" ? "Reading ads" : p.running === "ideas" ? "Writing ads" : "Writing scripts"}</Working>;
@@ -24,7 +24,7 @@ function Status({ p }: { p: Row }) {
 export default async function PlansPage() {
   const { supabase, brand } = await requireBrand();
   const [plans, competitors] = await Promise.all([
-    supabase.from("ad_plans").select("id, kind, picked, market, audience, daily_budget, days, currency, running, last_error, analysed_at, chosen, created_at, written_for:scripts->>campaign, ad_drafts(status)").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(100).returns<Row[]>(),
+    supabase.from("ad_plans").select("id, kind, top_ad, picked, market, audience, daily_budget, days, currency, running, last_error, analysed_at, chosen, created_at, written_for:scripts->>campaign, ad_drafts(status)").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(100).returns<Row[]>(),
     supabase.from("ads_competitors").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("status", "confirmed"),
   ]);
   const error = plans.error ?? competitors.error;
@@ -44,7 +44,7 @@ export default async function PlansPage() {
             {rows.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0">
                 <div className="min-w-0">
-                  <Link href={`/ads/plans/${p.id}`} className="font-medium hover:underline">{p.kind === "ads" && "Ad ideas for "}{country(p.market)}: {p.audience} <LinkPending /></Link>
+                  <Link href={`/ads/plans/${p.id}`} className="font-medium hover:underline">{p.top_ad ? `Versions of an ad by ${p.top_ad.advertiser}, for ` : p.kind === "ads" && "Ad ideas for "}{country(p.market)}: {p.audience} <LinkPending /></Link>
                   <p className="text-xs text-zinc-500">{hasMoney(p) && `${num(planBudget(p))} ${p.currency} over ${p.days} days · `}{ago(p.created_at)}</p>
                 </div>
                 <span className="text-sm text-zinc-600"><Status p={p} /></span>

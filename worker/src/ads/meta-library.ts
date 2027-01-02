@@ -1,4 +1,4 @@
-import { type AdFormat, addReach, type AdLibraryProvider, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, websiteHost } from "@ma/core";
+import { type AdFormat, addReach, type AdLibraryProvider, type AdQuery, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, type FoundAd, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, websiteHost } from "@ma/core";
 import { log } from "../log";
 
 /**
@@ -18,6 +18,11 @@ const PAGE_SIZE = 100;
 /** Per status (running, past). Keeps one large advertiser from using up the day's calls. */
 const MAX_PAGES = 10;
 const PAGES_PER_CALL = 10;
+/** Searches among everybody's ads that run side by side; one takes 1 to 3 seconds. */
+const SEARCHES_AT_ONCE = 5;
+const SEARCH_SIZE = 100;
+/** Per search: Meta may give less at a time than we ask for. */
+const SEARCH_CALLS = 5;
 /**
  * Every place the library covers for ordinary ads: the EU, the UK and Brazil. Named one by one, because
  * the API answers "ALL" with an empty list and no error (tried on 2026-12-29).
@@ -172,12 +177,12 @@ export class MetaAdLibrary implements AdLibraryProvider {
   }
 
   /** Follows the pages. `complete` is false if there were more than `maxPages`. */
-  private async all(params: Record<string, string>, limit: number, maxPages: number): Promise<{ ads: ArchivedAd[]; complete: boolean }> {
+  private async all(params: Record<string, string>, limit: number, maxPages: number, maxCalls = Infinity): Promise<{ ads: ArchivedAd[]; complete: boolean }> {
     const ads: ArchivedAd[] = [];
     const max = limit * maxPages;
     let after: string | null = null;
     let size = limit;
-    while (ads.length < max) {
+    for (let calls = 0; ads.length < max && calls < maxCalls; calls++) {
       let r: Awaited<ReturnType<MetaAdLibrary["page"]>>;
       try {
         r = await this.page({ ...params, limit: String(size) }, after);
@@ -222,6 +227,54 @@ export class MetaAdLibrary implements AdLibraryProvider {
         pages.set(a.page_id, p);
       }
       return [...pages.values()].sort((a, b) => b.ads - a.ads);
+    });
+  }
+
+  /** The first answers to each search. One that fails is skipped, unless none works or Meta wants us to stop. */
+  searchVideos(queries: AdQuery[]): Promise<ProviderResult<FoundAd[]>> {
+    return this.guard(async () => {
+      const today = (this.o.now?.() ?? new Date()).toISOString().slice(0, 10);
+      const found = new Map<string, FoundAd>();
+      const queue = [...queries];
+      let answered = 0;
+      let failure: Refused | null = null;
+      let stop: Refused | null = null;
+      await Promise.all(Array.from({ length: SEARCHES_AT_ONCE }, async () => {
+        for (let q = queue.shift(); q && !stop; q = queue.shift()) {
+          try {
+            const { ads } = await this.all({
+              search_terms: q.phrases.join(", ").slice(0, 100), search_type: "KEYWORD_EXACT_PHRASE", media_type: "VIDEO", ad_active_status: "ALL", fields: AD_FIELDS,
+              ...(q.from ? { ad_delivery_date_min: q.from } : {}), ...(q.to ? { ad_delivery_date_max: q.to } : {}),
+            }, SEARCH_SIZE, 1, SEARCH_CALLS);
+            answered++;
+            for (const a of ads) {
+              const old = found.get(a.id);
+              if (old) old.queries.push(q);
+              // The answer doesn't say whether an ad is running. Without an end it may be; runningAds knows.
+              else found.set(a.id, { ad: toLibraryAd(a, !day(a.ad_delivery_stop_time) || day(a.ad_delivery_stop_time)! >= today, "video"), queries: [q] });
+            }
+          } catch (e) {
+            if (!(e instanceof Refused)) throw e;
+            if (e.result.reason === "temporary") failure = e;
+            else stop = e;
+          }
+        }
+      }));
+      // TypeScript doesn't see what the callbacks above assign.
+      const refused = (stop ?? (answered === 0 ? failure : null)) as Refused | null;
+      if (refused) throw refused;
+      return [...found.values()];
+    });
+  }
+
+  runningAds(pageIds: string[]): Promise<ProviderResult<string[]>> {
+    return this.guard(async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < pageIds.length; i += PAGES_PER_CALL) {
+        const r = await this.all({ search_page_ids: `[${pageIds.slice(i, i + PAGES_PER_CALL).join(",")}]`, ad_active_status: "ACTIVE", media_type: "VIDEO", fields: "id" }, 500, 4);
+        ids.push(...r.ads.map((a) => a.id));
+      }
+      return ids;
     });
   }
 

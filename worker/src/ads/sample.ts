@@ -28,6 +28,9 @@ export function sampleAdLibrary(now: () => Date = () => new Date()): AdLibraryPr
         { id: idOf(`${name}2`), name: `${name} Deals`, ads: 1, domains: [] },
       ],
     }),
+    // Trying the search needs Meta: made-up "top ads" would only mislead.
+    searchVideos: async () => ({ ok: true, data: [] }),
+    runningAds: async () => ({ ok: true, data: [] }),
     listAds: async (pageIds) => ({
       ok: true,
       data: {

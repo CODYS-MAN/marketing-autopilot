@@ -3,7 +3,7 @@ import { briefPart, messagesPart, type PlanBrief } from "./analysis";
 import { confidenceCap, lower } from "./messages";
 import { BriefSchema, copyIssues, CopySchema, HOOK_SECONDS, MAX_SECONDS, MIN_SECONDS, partIssues, sceneIssues, SceneSchema, VIDEO_RULES, wordIssues } from "./scripts";
 import { allowed, clean, DATA_ONLY, JUDGE_RULES, numbers, PLAN_RULES, type PlanBrand, productPart, provenIn, real, secretsIn, withoutTags } from "./shared";
-import { type AdIdea, type Confidence, IDEA_KINDS, type IdeaBasis, type IdeaKind, type PlanAnalysis } from "./types";
+import { type AdIdea, type Confidence, IDEA_KINDS, type IdeaBasis, type IdeaKind, type PlanAnalysis, type TopAdRef } from "./types";
 
 /** "Suggest ads": the competitors' ads that fit us best, each turned into one script of our own. */
 
@@ -85,6 +85,21 @@ ${o.earlier.length ? `These exist already:\n${o.earlier.map((e) => `- ${clean(e.
 
 ${HOW}`;
 
+/** The list builds on one ad of somebody else, the only message in the analysis. */
+export const versionsRequest = (o: IdeasInput & { top: Pick<TopAdRef, "kind" | "seen"> }) => `${material(o)}
+
+Message 1 is the ad of another company that we want to learn from. ${o.top.seen ? `Somebody watched the video and wrote down what happens:
+<video>
+${clean(o.top.seen)}
+</video>` : "Nobody has described the video, so go by its text and don't guess what the pictures show."}
+
+Write ${VARIATIONS} ads of our own on the same idea, the closest first. Take over what makes it work: the kind of situation it opens with, the order it tells things in, how it speaks to people, its pace and its length if that fits. Everything else is ours: every sentence, the pictures, the people, the setting and the offer, and only what our product really does. Somebody who knows their ad should not take ours for a copy of it.
+The first keeps their build-up step by step. The second opens differently. The third puts the idea into another moment of the day or another setting.
+${o.top.kind === "ai" ? 'All of them are of the kind "ai", because the other ad is made with AI too.' : "At least one of each kind; choose for the first the kind that suits the idea better."}
+Basis is "same" or "close" for all of them, with message 1 behind it.
+
+${HOW}`;
+
 export const AdIdeasSchema = z.object({
   summary: z.string().describe("For a busy founder, 2 to 4 short sentences: what competitors' ads suggest, and why these ads follow from it"),
   ads: z.array(
@@ -117,6 +132,8 @@ export interface IdeasContext {
   ads: string[];
   /** The idea to vary; null for a fresh list. */
   like: AdIdea | null;
+  /** The list makes versions of an ad of somebody else. */
+  top?: Pick<TopAdRef, "kind"> | null;
 }
 
 /** What is wrong with one ad, in words Claude can act on and a person understands. */
@@ -135,14 +152,16 @@ function issuesOf(x: Answered, c: IdeasContext): string[] {
   return [...new Set(issues)];
 }
 
-const wanted = (like: AdIdea | null) => (like ? VARIATIONS : IDEAS_PER_RUN);
+const wanted = (c: Pick<IdeasContext, "like" | "top">) => (c.like || c.top ? VARIATIONS : IDEAS_PER_RUN);
+/** How many of each kind there have to be at least. */
+const perKind = (c: Pick<IdeasContext, "top">, kind: IdeaKind) => (!c.top ? PER_KIND : c.top.kind === "any" ? 1 : kind === "ai" ? VARIATIONS : 0);
 
 export function ideasIssues(a: AdIdeasAnswer, c: IdeasContext): string[] {
   const issues: string[] = [];
-  const count = wanted(c.like);
+  const count = wanted(c);
   if (a.ads.length !== count) issues.push(`Send exactly ${count} ads, not ${a.ads.length}.`);
   if (c.like && a.ads.some((x) => x.kind !== c.like!.kind)) issues.push(`All of them should be of the kind "${c.like.kind}".`);
-  if (!c.like) for (const kind of KIND_WORDS) if (a.ads.filter((x) => x.kind === kind).length < PER_KIND) issues.push(`At least ${PER_KIND} ads should be of the kind "${kind}".`);
+  if (!c.like) for (const kind of KIND_WORDS) if (a.ads.filter((x) => x.kind === kind).length < perKind(c, kind)) issues.push(`At least ${perKind(c, kind)} ${perKind(c, kind) === 1 ? "ad" : "ads"} should be of the kind "${kind}".`);
   a.ads.forEach((x, i) => {
     const name = `Ad ${i + 1} (${x.title})`;
     if (x.basis !== "gap" && real(x.messages, c.analysis.messages).length === 0) issues.push(`${name}: names no competitor message behind it, so it's a gap.`);
@@ -157,7 +176,7 @@ export function checkedIdeas(answer: AdIdeasAnswer, c: IdeasContext, existing: A
   const last = Math.max(0, ...existing.map((i) => i.n));
   return {
     summary: allowed(a.summary) ? a.summary.trim() : "",
-    ideas: a.ads.slice(0, Math.min(wanted(c.like), MAX_IDEAS - existing.length)).map((x, i) => {
+    ideas: a.ads.slice(0, Math.min(wanted(c), MAX_IDEAS - existing.length)).map((x, i) => {
       const messages = x.basis === "gap" ? [] : real(x.messages, c.analysis.messages).slice(0, MAX_MESSAGES);
       const basis: IdeaBasis = messages.length ? x.basis : "gap";
       return {

@@ -1,8 +1,8 @@
 "use server";
-import type { AudienceIdeasRow } from "@ma/core";
+import type { AdsConnection, AudienceIdeasRow, TopAdsRow } from "@ma/core";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { enqueueAds } from "@/lib/ads";
+import { enqueueAds, enqueueTopAds } from "@/lib/ads";
 import { requireBrand } from "@/lib/auth";
 
 export type ActionResult = { ok?: string; error?: string };
@@ -56,6 +56,34 @@ export async function readAdsAgain(): Promise<ActionResult> {
     fail(error);
     if (!data?.length) throw new Error("None of your competitors has a Facebook Page yet. Set it on the Competitors tab.");
     await Promise.all(data.map((c) => enqueueAds(ctx, "ads_sync_library", c.id)));
+    return "Started";
+  });
+}
+
+/** Searches Meta's library for ads worth learning from, for one suggested audience. */
+export async function findTopAds(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  return run(async (ctx) => {
+    const { n, name, kind } = z.object({ n: z.coerce.number().int().min(1).max(100), name: z.string().max(200), kind: z.enum(["any", "ai"]) }).parse(Object.fromEntries(form));
+    const [ideas, connection, now] = await Promise.all([
+      ctx.supabase.from("ads_audience_ideas").select("running, result").eq("brand_id", ctx.brand.id).maybeSingle<Pick<AudienceIdeasRow, "running" | "result">>(),
+      ctx.supabase.from("ads_connections").select("status").eq("brand_id", ctx.brand.id).eq("kind", "meta_ad_library").maybeSingle<Pick<AdsConnection, "status">>(),
+      ctx.supabase.from("ads_top_ads").select("running").eq("brand_id", ctx.brand.id).eq("audience", n).eq("kind", kind).maybeSingle<Pick<TopAdsRow, "running">>(),
+    ]);
+    fail(ideas.error ?? connection.error ?? now.error);
+    if (ideas.data?.running) throw new Error("New audiences are being suggested. Wait for them first.");
+    if (!ideas.data?.result?.audiences.some((a) => a.n === n && a.name === name)) throw new Error("This suggestion no longer exists. Reload the page.");
+    if (connection.data?.status !== "connected") throw new Error("Connect Meta on the Competitors tab first.");
+    if (now.data?.running) return "Already searching.";
+    const mark = (running: boolean) => ctx.supabase.from("ads_top_ads").upsert({ brand_id: ctx.brand.id, audience: n, kind, running }, { onConflict: "brand_id,audience,kind" });
+    // The worker clears the mark, so it has to be there before the job is.
+    fail((await mark(true)).error);
+    try {
+      if (!(await enqueueTopAds(ctx, n, kind))) throw new Error("The last search is just finishing. Try again in a moment.");
+    } catch (e) {
+      await mark(false);
+      throw e;
+    }
+    await ctx.supabase.from("audit_log").insert({ action: "ads_top_searched", entity: "brand", entity_id: ctx.brand.id, data: { audience: name, kind } });
     return "Started";
   });
 }
