@@ -200,7 +200,7 @@ await runLanes(db, {
     ads_plan_scripts: (job) => handleAdsPlanScripts(planDeps, job.payload as JobPayloads["ads_plan_scripts"]),
     ads_plan_ideas: (job) => handleAdsPlanIdeas(planDeps, job.payload as JobPayloads["ads_plan_ideas"]),
     ads_suggest_audiences: (job) => handleAdsSuggestAudiences(planDeps, job.payload as JobPayloads["ads_suggest_audiences"]),
-    ads_find_top_ads: (job) => handleAdsFindTopAds({ ...adsDeps, runsPerDay: env.ADS_PLAN_RUNS_PER_DAY }, job.payload as JobPayloads["ads_find_top_ads"]),
+    ads_find_top_ads: (job) => handleAdsFindTopAds({ ...adsDeps, runsPerDay: env.ADS_PLAN_RUNS_PER_DAY }, job.payload as JobPayloads["ads_find_top_ads"], { id: job.id, report: progressReporter(db, job) }),
     ads_draft_check: (job) => handleAdsDraftCheck(planDeps, job.payload as JobPayloads["ads_draft_check"]),
     ads_draft_create: (job) => handleAdsDraftCreate(planDeps, job.payload as JobPayloads["ads_draft_create"]),
     research_pain_points: (job) => handleResearchPainPoints(researchDeps, job.payload as JobPayloads["research_pain_points"]),

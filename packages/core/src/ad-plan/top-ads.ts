@@ -182,7 +182,9 @@ export const topRequest = (o: { kind: TopKind; audience: For; candidates: TopCan
 Video ads out of Meta's ad library, ${o.kind === "ai" ? "made with AI, entirely or in part, those that reached the most of these people first. Somebody looked at a few pictures of each video:" : "those with the strongest signals first. We only have their text, not the videos:"}
 ${o.candidates.map((c) => candidatePart(c, o.audience)).join("\n")}
 
-Choose up to ${TOP_SHOWN * 2} that could be a model for our own ad to these people. An ad fits if it is for an app, a tool or a service that helps similar people with a similar wish or problem, and its idea would also work for our product. Leave out everything else, however large: stories, shops, events, agencies, jobs, music, ads for business customers. Fewer good ones are better than a full list.${o.kind === "ai" ? `
+Choose up to ${TOP_SHOWN * 2} that could be a model for our own ad to these people. ${o.kind === "ai"
+  ? "All of these advertisers are our rivals, so judge the idea of the ad: could we tell it for our product? Many ads made with AI are little stories that name the app only at the end, and that is fine. Leave out an ad only if it is for something else than such an app, or if nothing of it would work for us."
+  : "An ad fits if it is for an app, a tool or a service that helps similar people with a similar wish or problem, and its idea would also work for our product. Leave out everything else, however large: stories, shops, events, agencies, jobs, music, ads for business customers. Fewer good ones are better than a full list."}${o.kind === "ai" ? `
 
 If a person made with AI talks as if they used the app, don't tell us to take that over: it would be an invented customer. Say under "change" what we show instead.` : ""}`;
 

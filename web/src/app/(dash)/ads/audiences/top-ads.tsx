@@ -1,23 +1,25 @@
-import { agesWords, type AudienceIdea, libraryLinks, messageFacts, messageSignals, type TopAd, type TopAdsRow, type TopKind } from "@ma/core";
+import { agesWords, type AudienceIdea, type JobPayloads, type JobProgress, libraryLinks, messageFacts, messageSignals, type TopAd, type TopAdsRow, type TopKind } from "@ma/core";
 import { Working } from "@/components/spinner";
 import { country, day, num } from "../format";
 import { VersionsForm } from "./forms";
 
 type Countries = { code: string; name: string }[];
+/** A search in the queue, or at work. */
+export type SearchJob = { payload: JobPayloads["ads_find_top_ads"]; progress: JobProgress | null };
 
 /** What the two searches found for one audience. Belongs into its card. */
-export function TopAdsResults({ a, rows, market, countries }: { a: AudienceIdea; rows: TopAdsRow[]; market: string | null; countries: Countries }) {
+export function TopAdsResults({ a, rows, jobs, market, countries }: { a: AudienceIdea; rows: TopAdsRow[]; jobs: SearchJob[]; market: string | null; countries: Countries }) {
   const shown = (["any", "ai"] as const).flatMap((kind) => rows.find((r) => r.audience === a.n && r.kind === kind && (r.running || r.last_error || r.result?.audience === a.name)) ?? []);
-  return shown.map((r) => <Found key={r.kind} a={a} r={r} market={market} countries={countries} />);
+  return shown.map((r) => <Found key={r.kind} a={a} r={r} progress={jobs.find((j) => j.payload.audience === a.n && j.payload.kind === r.kind)?.progress ?? null} market={market} countries={countries} />);
 }
 
-function Found({ a, r, market, countries }: { a: AudienceIdea; r: TopAdsRow; market: string | null; countries: Countries }) {
+function Found({ a, r, progress, market, countries }: { a: AudienceIdea; r: TopAdsRow; progress: JobProgress | null; market: string | null; countries: Countries }) {
   const result = r.result?.audience === a.name ? r.result : null;
   const ages = agesWords(a.age_min, a.age_max);
   return (
     <section className="space-y-3 border-t border-zinc-100 pt-4">
       <h4 className="font-semibold">{r.kind === "any" ? "Top ads for these people" : "Rivals\u2019 top ads made with AI"}</h4>
-      {r.running ? <Working className="text-zinc-600">{r.kind === "ai" ? <>Finding your rivals&rsquo; ads and looking at their videos. This takes 2 to 5 minutes, and you can leave this page.</> : <>Searching Meta&rsquo;s ad library. This takes about a minute, and you can leave this page.</>}</Working>
+      {r.running ? <Working className="text-zinc-600">{r.kind === "ai" ? <>Finding your rivals&rsquo; ads and looking at their videos. {progress?.of ? `${num(progress.done ?? 0)} of ${num(progress.of)} videos done.` : "This takes 5 to 15 minutes."} You can leave this page.</> : <>Searching Meta&rsquo;s ad library. This takes about a minute, and you can leave this page.</>}</Working>
         : r.last_error && <p className="rounded-md bg-red-50 p-3 text-red-800">That didn&rsquo;t work: {r.last_error}</p>}
       {result && !r.running && (
         <>

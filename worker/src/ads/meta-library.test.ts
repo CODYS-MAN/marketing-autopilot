@@ -139,10 +139,10 @@ describe("Meta Ad Library", () => {
     it("opens videos only with a viewer, and hands it the token instead of an address", async () => {
       await expect(library(() => ({ body: {} })).lib.videoFrames(["1"])).rejects.toThrow("can't open videos");
       const asked: unknown[] = [];
-      const lib = new MetaAdLibrary({ token: TOKEN, version: "v25.0", watch: async (...a) => (asked.push(a), new Map([["1", { seconds: 9, pictures: [] }]])) });
+      const lib = new MetaAdLibrary({ token: TOKEN, version: "v25.0", watch: async (...a) => (asked.push(a), { frames: new Map([["1", { seconds: 9, pictures: [] }]]), removed: [], left: ["2"] }) });
       const r = await lib.videoFrames(["1", "2"]);
       expect(asked).toEqual([[TOKEN, ["1", "2"]]]);
-      expect(r.ok && [...r.data.keys()]).toEqual(["1"]);
+      expect(r.ok && [[...r.data.frames.keys()], r.data.left]).toEqual([["1"], ["2"]]);
     });
     it("asks ten Pages at a time which ads are running", async () => {
       const { lib, calls } = library((p) => ({ body: { data: [{ id: p.get("search_page_ids")! }] } }));

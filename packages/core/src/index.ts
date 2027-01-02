@@ -15,6 +15,7 @@ export * from "./music";
 export * from "./score";
 export * from "./progress";
 export * from "./retention";
+export * from "./post-stats";
 export * from "./ads";
 export * from "./research";
 export * from "./ad-plan";

@@ -7,11 +7,11 @@ import { country, day, planCountries } from "../format";
 import { AdLinks, CONFIDENCE } from "../plans/[id]/analysis";
 import { ReachNotes, ReachTable } from "../reach";
 import { AddAudienceForm, AdsForAudienceForm, ReadAgainForm, SuggestAudiencesForm, TopAdsForm } from "./forms";
-import { TopAdsResults } from "./top-ads";
+import { type SearchJob, TopAdsResults } from "./top-ads";
 
 export default async function AdsAudiencesPage() {
   const { supabase, brand } = await requireBrand();
-  const [competitors, targeting, reach, places, ideas, plans, ours, tops, jobs] = await Promise.all([
+  const [competitors, targeting, reach, places, ideas, plans, ours, tops, jobs, searchJobs] = await Promise.all([
     supabase.from("ads_competitors").select("id, name").eq("brand_id", brand.id).eq("status", "confirmed").order("created_at").limit(500).returns<{ id: string; name: string }[]>(),
     supabase.from("ads_competitor_targeting").select("*").eq("brand_id", brand.id).returns<CompetitorTargetingRow[]>(),
     supabase.from("ads_competitor_reach").select("*").eq("brand_id", brand.id).returns<CompetitorReachRow[]>(),
@@ -21,6 +21,7 @@ export default async function AdsAudiencesPage() {
     supabase.from("audiences").select("name").eq("brand_id", brand.id).returns<{ name: string }[]>(),
     supabase.from("ads_top_ads").select("*").eq("brand_id", brand.id).returns<TopAdsRow[]>(),
     supabase.from("jobs").select("id").eq("type", "ads_sync_library").eq("payload->>brand_id", brand.id).in("status", ["queued", "running"]).limit(1).returns<{ id: number }[]>(),
+    supabase.from("jobs").select("payload, progress").eq("type", "ads_find_top_ads").eq("payload->>brand_id", brand.id).in("status", ["queued", "running"]).returns<SearchJob[]>(),
   ]);
   const error = competitors.error ?? targeting.error ?? reach.error ?? places.error ?? ideas.error ?? plans.error ?? ours.error ?? tops.error;
   if (error) throw new Error(error.message);
@@ -113,7 +114,7 @@ export default async function AdsAudiencesPage() {
       {result && (
         <ol className="space-y-4">
           {result.audiences.map((a) => (
-            <Suggestion key={a.n} a={a} messages={result.messages} users={result.users ?? []} added={names.has(a.name)} found={<TopAdsResults a={a} rows={top} market={market} countries={planCountries()} />}>
+            <Suggestion key={a.n} a={a} messages={result.messages} users={result.users ?? []} added={names.has(a.name)} found={<TopAdsResults a={a} rows={top} jobs={searchJobs.data ?? []} market={market} countries={planCountries()} />}>
               <AdsForAudienceForm a={a} market={market} countries={planCountries()} />
               {!running && !searching(a.n, "any") && <TopAdsForm a={a} kind="any" label="Find top rated ad" />}
               {!running && !searching(a.n, "ai") && <TopAdsForm a={a} kind="ai" label="Find top rated AI ad" />}

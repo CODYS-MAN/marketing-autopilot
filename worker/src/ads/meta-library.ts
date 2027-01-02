@@ -1,4 +1,4 @@
-import { type AdFormat, addReach, type AdLibraryProvider, type AdQuery, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, type FoundAd, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, type VideoFrames, websiteHost } from "@ma/core";
+import { type AdFormat, addReach, type AdLibraryProvider, type AdQuery, type AdvertiserCandidate, AGE_GROUPS, type AgeGroup, type FoundAd, isSharedHost, type LibraryAd, type ProviderResult, type ReachByAge, type OpenedVideos, websiteHost } from "@ma/core";
 import { log } from "../log";
 import type { WatchAds } from "./watch";
 
@@ -252,7 +252,7 @@ export class MetaAdLibrary implements AdLibraryProvider {
     return this.videos(pageIds.map((id) => ({ q: null, size: VIDEOS_OF, calls: VIDEOS_CALLS, params: { search_page_ids: `[${id}]` } })));
   }
 
-  async videoFrames(adIds: string[]): Promise<ProviderResult<Map<string, VideoFrames>>> {
+  async videoFrames(adIds: string[]): Promise<ProviderResult<OpenedVideos>> {
     if (!this.o.watch) throw new Error("This worker can't open videos.");
     return { ok: true, data: await this.o.watch(this.o.token, adIds) };
   }

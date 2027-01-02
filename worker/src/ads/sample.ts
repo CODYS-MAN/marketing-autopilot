@@ -32,7 +32,7 @@ export function sampleAdLibrary(now: () => Date = () => new Date()): AdLibraryPr
     searchVideos: async () => ({ ok: true, data: [] }),
     runningAds: async () => ({ ok: true, data: [] }),
     videosOf: async () => ({ ok: true, data: [] }),
-    videoFrames: async () => ({ ok: true, data: new Map() }),
+    videoFrames: async () => ({ ok: true, data: { frames: new Map(), removed: [], left: [] } }),
     listAds: async (pageIds) => ({
       ok: true,
       data: {

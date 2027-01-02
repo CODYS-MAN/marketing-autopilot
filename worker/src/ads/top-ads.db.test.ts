@@ -1,9 +1,10 @@
-import { type AdQuery, type AudienceIdeas, type FoundAd, type LooksAnswer, LooksSchema, type ProviderResult, RivalsSchema, type TopAdsAnswer, type TopAdsRow, TopWordsSchema, type VideoFrames } from "@ma/core";
+import { type AdQuery, type AudienceIdeas, type FoundAd, type Job, type LooksAnswer, LooksSchema, type ProviderResult, RivalsSchema, type TopAdsAnswer, type TopAdsRow, TopWordsSchema, type VideoFrames } from "@ma/core";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { StructuredRequest, StructuredStream } from "../claude";
 import type { Db } from "../db";
+import { runOne } from "../jobs";
 import { handleAdsFindTopAds, markTopAdsJobFailed } from "./top-ads";
 
 /** A real local database, with Claude and Meta replaced by fakes. */
@@ -35,6 +36,11 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
   let videos: ProviderResult<FoundAd[]>;
   let opened: string[][];
   let closed: Set<string>;
+  let gone: Set<string>;
+  /** How many videos there is time for in one round. */
+  let time: number;
+  let reported: unknown[];
+  let job = 0;
   /** Runs while Meta is being searched. */
   let during: () => Promise<unknown>;
   let deps: Parameters<typeof handleAdsFindTopAds>[0];
@@ -43,7 +49,12 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
     return r.data as T;
   };
   const row = async (kind = "any") => check(await db.from("ads_top_ads").select("*").eq("brand_id", brandId).eq("audience", 1).eq("kind", kind).maybeSingle()) as TopAdsRow | null;
-  const find = (kind: "any" | "ai" = "any", audience = 1) => handleAdsFindTopAds(deps, { brand_id: brandId, audience, kind });
+  const oneRound = (id: number, kind: "any" | "ai" = "ai", audience = 1) => handleAdsFindTopAds(deps, { brand_id: brandId, audience, kind }, { id, report: async (...r) => void reported.push(r) });
+  /** All rounds of a search, as the queue runs them. */
+  const find = async (kind: "any" | "ai" = "any", audience = 1) => {
+    const id = ++job;
+    while ((await oneRound(id, kind, audience))?.type === "reschedule");
+  };
   const connection = async () => check(await db.from("ads_connections").select("status, rate_limited_until").eq("brand_id", brandId).single()) as { status: string; rate_limited_until: string | null };
 
   beforeAll(async () => {
@@ -71,6 +82,9 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
     videos = { ok: true, data: [] };
     opened = [];
     closed = new Set();
+    gone = new Set();
+    time = 100;
+    reported = [];
     /** Claude looks at the pictures: answers by the headings in front of them. */
     const looks = (req: StructuredRequest<never>): LooksAnswer => ({
       ads: (req.messages[0]!.content as { type: string; text?: string }[]).flatMap((c) => c.text?.match(/^Ad (\d+), by (.+?), \d+ seconds/) ?? []).flatMap((x, i, all) => (i % 3 === 0 ? [{ ad: Number(all[i + 1]), made: made[all[i + 2]!] ?? "no", style: "3D cartoon", signs: "Glossy faces", video: `Video of ${all[i + 2]}` }] : [])),
@@ -87,7 +101,11 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
       claude: () => (async (req: StructuredRequest<never>) => (asked.push(req), answer(req))) as unknown as StructuredStream,
       library: () => ({ id: "meta_ad_library", platform: "meta", searchVideos: async (q: AdQuery[]) => (searches.push(q), await during(), ads), runningAds: async () => running,
         videosOf: async () => videos,
-        videoFrames: async (ids: string[]) => (opened.push(ids), { ok: true, data: new Map(ids.filter((id) => !closed.has(id)).map((id): [string, VideoFrames] => [id, { seconds: Number(id.slice(-2)), pictures: [Buffer.from("jpeg")] }])) }),
+        videoFrames: async (ids: string[]) => {
+          opened.push(ids);
+          const frames = new Map(ids.slice(0, time).filter((id) => !closed.has(id) && !gone.has(id)).map((id): [string, VideoFrames] => [id, { seconds: Number(id.slice(-2)), pictures: [Buffer.from("jpeg")] }]));
+          return { ok: true, data: { frames, removed: ids.slice(0, time).filter((id) => gone.has(id)), left: ids.slice(time) } };
+        },
       }),
     } as unknown as typeof deps;
   });
@@ -140,13 +158,91 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
       expect(opened).toEqual([[id(3), id(2), id(1)], [id(4)]]);
       expect((await list()).ads).toHaveLength(2);
     });
-    it("looks at 80 videos at a time, and says how many the next search would look at", async () => {
+    describe("with more videos than one round has time for", () => {
       const ad = (n: number) => String(first + 10 + n);
-      videos = { ok: true, data: Array.from({ length: 83 }, (_, n) => found(1, { external_id: ad(n), page_id: `r${n % 10}`, page_name: "Rival 1", bodies: [`Text ${n}`] })) };
-      await find("ai");
-      expect(opened[0]).toHaveLength(80);
-      expect((await list()).looked).toMatchObject({ videos: 80, videos_left: 3 });
-      check(await db.from("ads_video_looks").delete().in("external_id", Array.from({ length: 83 }, (_, n) => ad(n))).select("external_id"));
+      const many = (n: number) => {
+        videos = { ok: true, data: Array.from({ length: n }, (_, i) => found(1, { external_id: ad(i), page_id: `r${i % 10}`, page_name: "Rival 1", bodies: [`Text ${i}`] })) };
+      };
+      afterEach(async () => {
+        check(await db.from("ads_video_looks").delete().in("external_id", Array.from({ length: 83 }, (_, n) => ad(n))).select("external_id"));
+      });
+
+      it("looks at 80 in rounds of 20, and says how many the next search would look at", async () => {
+        many(83);
+        await find("ai");
+        expect(opened.map((o) => o.length)).toEqual([20, 20, 20, 20]);
+        expect(new Set(opened.flat()).size).toBe(80);
+        expect(reported).toEqual([20, 40, 60].map((done) => ["videos", { done, of: 80 }]));
+        expect((await list()).looked).toMatchObject({ videos: 80, videos_left: 3 });
+        // Asked once for the whole search.
+        expect(searches).toHaveLength(1);
+        expect(asked.filter((a) => (a.schema as unknown) === RivalsSchema)).toHaveLength(1);
+      });
+      it("steps back between rounds, and keeps the page waiting", async () => {
+        many(30);
+        expect(await oneRound(++job)).toEqual({ type: "reschedule", runAt: NOW });
+        expect(await row("ai")).toMatchObject({ running: true, result: null });
+        expect(await oneRound(job)).toBeUndefined();
+        expect(await row("ai")).toMatchObject({ running: false });
+      });
+      it("lets a job go first that came in while it was looking", async () => {
+        many(30);
+        deps.now = undefined;
+        const add = async (kind: string, o = {}) => check(await db.from("jobs").insert({ owner_id: userId, type: "ads_find_top_ads", payload: { brand_id: brandId, audience: 1, kind }, dedupe_key: `test:${brandId}:${kind}`, max_attempts: 3, ...o }).select("*").single()) as Job;
+        // As if claimed, so that the test doesn't touch anything else in the queue.
+        const ai = await add("ai", { status: "running", locked_by: "test", attempts: 1 });
+        let quick: Job | undefined;
+        during = async () => (quick = await add("any"));
+        await runOne(db, ai, { workerId: "test", pollMs: 1, handlers: { ads_find_top_ads: (x) => handleAdsFindTopAds(deps, x.payload as never, { id: x.id, report: async () => {} }) } });
+        const after = check(await db.from("jobs").delete().in("id", [ai.id, quick!.id]).select("id, status, attempts, run_at")) as Job[];
+        const [again, next] = [ai.id, quick!.id].map((id) => after.find((j) => j.id === id)!);
+        expect(again).toMatchObject({ status: "queued", attempts: 0 });
+        // The queue goes by this time.
+        expect(Date.parse(again!.run_at)).toBeGreaterThan(Date.parse(next!.run_at));
+      });
+      it("goes on with those there was no time for, instead of counting them as seen", async () => {
+        many(30);
+        time = 8;
+        await find("ai");
+        expect(opened.map((o) => o.length)).toEqual([20, 20, 14, 6]);
+        expect((await list()).looked).toMatchObject({ videos: 30, videos_left: 0 });
+      });
+      it("gives up looking when nothing opens twice in a row, and shows what it has", async () => {
+        many(50);
+        await oneRound(++job);
+        time = 0;
+        await oneRound(job);
+        await oneRound(job);
+        expect(opened).toHaveLength(3);
+        expect((await list()).looked).toMatchObject({ videos: 20, videos_left: 30 });
+      });
+      it("tries a round again when Claude fails, without searching again", async () => {
+        many(30);
+        await oneRound(++job);
+        const claude = deps.claude;
+        deps.claude = () => (async () => { throw new Error("Overloaded"); }) as unknown as StructuredStream;
+        await expect(oneRound(job)).rejects.toThrow("Overloaded");
+        deps.claude = claude;
+        await oneRound(job);
+        expect(opened.map((o) => o.length)).toEqual([20, 10, 10]);
+        expect(searches).toHaveLength(1);
+        expect((await list()).looked).toMatchObject({ videos: 30, videos_left: 0 });
+      });
+      it("stops when the audiences were replaced, and starts over when somebody asks for the new one", async () => {
+        deps.runsPerDay = 2;
+        many(60);
+        await oneRound(++job);
+        check(await db.from("ads_top_ads").delete().eq("brand_id", brandId).select("audience"));
+        expect(await oneRound(job)).toBeUndefined();
+        expect(opened).toHaveLength(1);
+
+        check(await db.from("ads_top_ads").insert({ brand_id: brandId, audience: 1, kind: "ai", running: true }).select("audience"));
+        await oneRound(++job);
+        const result = { audiences: [{ n: 1, name: "Parents", who: "At home", age_min: 18, age_max: 24, message: "Calm" }] } as unknown as AudienceIdeas;
+        check(await db.from("ads_audience_ideas").update({ result }).eq("brand_id", brandId).select("brand_id"));
+        while ((await oneRound(job))?.type === "reschedule");
+        expect((await list()).audience).toBe("Parents");
+      });
     });
     it("goes on without a video that doesn't open, and looks for it again next time", async () => {
       closed = new Set([id(3)]);
@@ -154,6 +250,16 @@ describe.skipIf(!url || !key)("top ads on a local database", () => {
       await find("ai");
       expect((await list()).ads.map((a) => a.message.competitor)).toEqual(["Rival 1"]);
       expect(check(await db.from("ads_video_looks").select("external_id").in("external_id", [1, 2, 3].map(id)))).toHaveLength(2);
+    });
+    it("remembers an ad that Meta took down, and doesn't ask for it again", async () => {
+      gone = new Set([id(3)]);
+      deps.runsPerDay = 2;
+      answers = [{ ads: [pick(1)], note: "" }];
+      await find("ai");
+      expect((await list()).ads.map((a) => a.message.competitor)).toEqual(["Rival 1"]);
+      expect((await list()).looked).toMatchObject({ videos: 2, videos_left: 0 });
+      await find("ai");
+      expect(opened).toHaveLength(1);
     });
     it("says so when Meta shows no video at all, instead of claiming there are none", async () => {
       closed = new Set([1, 2, 3].map(id));

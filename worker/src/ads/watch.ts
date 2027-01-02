@@ -1,5 +1,5 @@
-import type { VideoFrames } from "@ma/core";
-import { type Browser, type BrowserContext, chromium } from "playwright-core";
+import type { OpenedVideos, VideoFrames } from "@ma/core";
+import { type BrowserContext, chromium, type Page } from "playwright-core";
 import { log } from "../log";
 
 /**
@@ -16,49 +16,70 @@ const WIDTH = 216;
 const HEIGHT = 384;
 /** Where in the video; the first one right after the start, because that's the hook. */
 const MOMENTS = [0, 0.12, 0.3, 0.5, 0.7, 0.9];
-const AT_ONCE = 3;
-const PAGE_MS = 15_000;
+/**
+ * Long, because Fly.io slows the server down to an eighth of a processor once it has used up its allowance
+ * (https://docs.fly.io/machines/cpu-performance, read 2027-01-02). The first ad took 50 seconds in a test like that.
+ */
+const PAGE_MS = 90_000;
 const SEEK_MS = 3000;
-/** Together, so a slow day at Meta doesn't hold up the other jobs. */
+/** An ad that is on the page this long without a video has none any more. */
+const REMOVED_MS = 5000;
+/** For all of them, so a slow day doesn't hold up the other jobs. */
 const ALL_MS = 4 * 60_000;
-/** What the video doesn't need. Most of the time goes into the page's own code, which it does need: about 4 seconds of one processor for each ad. */
-const SKIP = ["font", "image", "stylesheet"];
-const ALLOWED = /(^|\.)(facebook\.com|fbcdn\.net|fbsbx\.com)$/;
+/**
+ * Almost all of the work is the code of Meta's page, 5 MB that the video doesn't start without. The browser keeps
+ * it from ad to ad, which halves the work (2.7 → 1.3 seconds of a processor per ad), but only as long as nobody
+ * uses `route()`: that switches its cache off. So what may load is decided by these settings instead.
+ */
+const ARGS = [
+  `--host-resolver-rules=${["MAP * ~NOTFOUND", ...["facebook.com", "fbcdn.net", "fbsbx.com"].map((h) => `EXCLUDE *.${h}`)].join(", ")}`,
+  "--blink-settings=imagesEnabled=false",
+];
+const SKIP = ["*.css*", "*.woff2*", "http://*"];
 
-export type WatchAds = (token: string, adIds: string[]) => Promise<Map<string, VideoFrames>>;
+export type WatchAds = (token: string, adIds: string[]) => Promise<OpenedVideos>;
 
 export function chromeWatcher(opts: { executablePath?: string } = {}): WatchAds {
   return async (token, adIds) => {
-    const out = new Map<string, VideoFrames>();
+    const frames = new Map<string, VideoFrames>();
     const queue = adIds.filter((id) => /^\d+$/.test(id));
-    if (queue.length === 0) return out;
-    const until = Date.now() + ALL_MS;
-    const browser: Browser = await chromium.launch(opts.executablePath ? { executablePath: opts.executablePath } : { channel: "chrome" });
+    const removed: string[] = [];
+    if (queue.length === 0) return { frames, removed, left: [] };
+    const started = Date.now();
+    const browser = await chromium.launch({ args: ARGS, ...(opts.executablePath ? { executablePath: opts.executablePath } : { channel: "chrome" }) });
     try {
-      await Promise.all(Array.from({ length: Math.min(AT_ONCE, queue.length) }, async () => {
-        const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1, locale: "en-US" });
-        await context.route("**/*", (route) => {
-          const type = route.request().resourceType();
-          const url = new URL(route.request().url());
-          const ok = url.protocol === "data:" || url.protocol === "blob:" || (url.protocol === "https:" && ALLOWED.test(url.hostname));
-          return ok && !SKIP.includes(type) ? route.continue() : route.abort();
-        });
-        for (let id = queue.shift(); id && Date.now() < until; id = queue.shift()) {
-          const frames = await framesOf(context, `https://www.facebook.com/ads/archive/render_ad/?id=${id}&access_token=${encodeURIComponent(token)}`);
-          if (frames) out.set(id, frames);
+      const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1, locale: "en-US" });
+      // One after the other in one tab: the processor is the limit, so several at once only make each other late.
+      let page: Page | null = null;
+      while (queue.length > 0 && Date.now() - started < ALL_MS) {
+        const id = queue.shift()!;
+        if (!page) {
+          page = await openPage(context);
+          page.once("crash", () => (page = null));
         }
-        await context.close();
-      }));
+        const seen = await framesOf(page, id, `https://www.facebook.com/ads/archive/render_ad/?id=${id}&access_token=${encodeURIComponent(token)}`);
+        if (seen === "removed") removed.push(id);
+        else if (seen) frames.set(id, seen);
+      }
     } finally {
       await browser.close();
     }
-    log.info("ad videos looked at", { asked: adIds.length, opened: out.size });
-    return out;
+    log.info("ad videos looked at", { asked: adIds.length, opened: frames.size, removed: removed.length, left: queue.length, ms: Date.now() - started });
+    return { frames, removed, left: queue };
   };
 }
 
+async function openPage(context: BrowserContext): Promise<Page> {
+  const page = await context.newPage();
+  const settings = await context.newCDPSession(page);
+  await settings.send("Network.enable");
+  await settings.send("Network.setBlockedURLs", { urls: SKIP });
+  return page;
+}
+
 /** The little of a web page that the functions below use; they run there, not here. */
-declare const document: { querySelector(s: "video"): Video | null; body: { replaceChildren(v: Video): void } };
+declare const document: { querySelector(s: "video"): Video | null; body: { innerText: string; dataset: Record<string, string>; replaceChildren(v: Video): void } | null };
+declare const performance: { now(): number };
 interface Video {
   readyState: number; duration: number; currentTime: number; muted: boolean; controls: boolean;
   style: { cssText: string };
@@ -68,14 +89,19 @@ interface Video {
 }
 
 /** Functions, not text: Meta's page refuses to run text as code. */
-async function framesOf(context: BrowserContext, url: string): Promise<VideoFrames | null> {
-  const page = await context.newPage();
+async function framesOf(page: Page, id: string, url: string): Promise<VideoFrames | "removed" | null> {
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: PAGE_MS });
-    await page.waitForFunction(() => {
+    await page.goto(url, { waitUntil: "commit", timeout: PAGE_MS });
+    const found = await page.waitForFunction(({ id, ms }) => {
       const v = document.querySelector("video");
-      return !!v && v.readyState >= 1 && v.duration > 0;
-    }, null, { timeout: PAGE_MS });
+      if (v) return v.readyState >= 1 && v.duration > 0 ? "video" : null;
+      // The ad is there, with its number, but without a video: give it a moment, then it was taken down.
+      const body = document.body;
+      if (!body?.innerText.includes(id)) return null;
+      body.dataset.since ??= String(performance.now());
+      return performance.now() - Number(body.dataset.since) > ms ? "removed" : null;
+    }, { id, ms: REMOVED_MS }, { timeout: PAGE_MS, polling: 250 });
+    if ((await found.jsonValue()) === "removed") return "removed";
     // Alone on the page, so nothing of the page around it gets into the picture.
     const seconds = await page.evaluate(({ w, h }) => {
       const v = document.querySelector("video")!;
@@ -83,7 +109,7 @@ async function framesOf(context: BrowserContext, url: string): Promise<VideoFram
       v.pause();
       v.controls = false;
       v.removeAttribute("poster");
-      document.body.replaceChildren(v);
+      document.body!.replaceChildren(v);
       v.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px;object-fit:contain;background:#000;z-index:9`;
       return v.duration;
     }, { w: WIDTH, h: HEIGHT });
@@ -100,7 +126,5 @@ async function framesOf(context: BrowserContext, url: string): Promise<VideoFram
     return { seconds, pictures };
   } catch {
     return null;
-  } finally {
-    await page.close().catch(() => undefined);
   }
 }

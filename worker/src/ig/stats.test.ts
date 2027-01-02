@@ -39,8 +39,12 @@ describe("HttpIgGraph.getMediaStats", () => {
       total_interactions: 14,
       avg_watch_ms: null,
       skip_rate: null,
+      total_views: null,
+      total_viewers: null,
+      total_likes: null,
+      total_comments: null,
     });
-    expect(calls[1]).toContain("metric=views%2Creach%2Clikes%2Ccomments%2Cshares%2Csaved%2Ctotal_interactions");
+    expect(calls[1]).toContain("metric=views%2Creach%2Clikes%2Ccomments%2Cshares%2Csaved%2Ctotal_interactions%2Ctotal_views");
   });
 
   it("keeps likes and comments when insights aren't allowed", async () => {
@@ -55,8 +59,31 @@ describe("HttpIgGraph.getMediaStats", () => {
       total_interactions: null,
       avg_watch_ms: null,
       skip_rate: null,
+      total_views: null,
+      total_viewers: null,
+      total_likes: null,
+      total_comments: null,
       insightsError: "(#10) Application does not have permission for this action",
     });
+  });
+
+  it("reads a promoted post with and without its ad", async () => {
+    const values = { views: 45, likes: 3, total_views: 1118, total_viewers: 939, total_likes: 72, total_comments: 0 };
+    const { g, calls } = graph(() => json({ data: Object.entries(values).map(([name, value]) => ({ name, values: [{ value }] })) }));
+    expect(await g.getMediaStats("1", "tok")).toMatchObject(values);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does without the totals where Instagram refuses them", async () => {
+    const g = new HttpIgGraph("v27.0", async (url) => {
+      const metric = new URL(url).searchParams.get("metric");
+      if (!metric) return json({ like_count: 4, comments_count: 2 });
+      if (metric.includes("total_views")) return json({ error: { message: "not available", code: 100 } }, 400);
+      return json({ data: [{ name: "views", values: [{ value: 145 }] }] });
+    });
+    const s = await g.getMediaStats("1", "tok");
+    expect(s).toMatchObject({ views: 145, total_views: null });
+    expect(s.insightsError).toBeUndefined();
   });
 
   it("asks for watch time and skip rate in a separate call, for reels only", async () => {

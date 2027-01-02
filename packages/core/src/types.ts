@@ -80,6 +80,11 @@ export interface PostStats {
   /** Reels only: average watch time in ms, and the skip rate in percent. */
   avg_watch_ms: number | null;
   skip_rate: number | null;
+  /** With ads (and Facebook); everything above is without. See post-stats.ts. */
+  total_views: number | null;
+  total_viewers: number | null;
+  total_likes: number | null;
+  total_comments: number | null;
 }
 
 /** A count of something, e.g. followers in a country ("PL") or a city. */

@@ -333,7 +333,8 @@ export type TopKind = "any" | "ai";
 /** What a few pictures of a video show. A judgement: no library says how an ad was made. */
 export interface VideoLook {
   /** ai = the pictures that carry the ad are generated. partly = generated scenes next to filmed ones. */
-  made: "ai" | "partly" | "no" | "unclear";
+  /** removed = Meta took the video down. */
+  made: "ai" | "partly" | "no" | "unclear" | "removed";
   /** A few words, e.g. "Cartoon student in 3D". */
   style: string;
   /** What in the pictures shows how it was made. */

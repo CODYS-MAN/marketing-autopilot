@@ -70,7 +70,7 @@ export const rivalPages = (answer: z.infer<typeof RivalsSchema>, list: Advertise
 // Which videos to look at
 // ---------------------------------------------------------------------------------------------
 
-/** New videos per search. Every look is kept, so the next search goes on with the ones after them. */
+/** New videos per search, in several rounds. Every look is kept, so the next search goes on with the ones after them. */
 export const LOOKS = 80;
 const EACH = 12;
 /** An ad hardly anybody of these ages saw is no model, however it was made. */

@@ -1,4 +1,4 @@
-import { type AccountStats, formatInAccountTz, type MediaItem, type PostStats } from "@ma/core";
+import { type AccountStats, countsAds, formatInAccountTz, isPromoted, type MediaItem, type PostStats, shownStats } from "@ma/core";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { LinkPending } from "@/components/link-pending";
@@ -93,7 +93,9 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
   const posts = await loadPosts(supabase, period, account);
   // Latest reading per post (the view only returns the reader's workspace).
   const { data: latest } = await supabase.from("post_stats_latest").select("*").returns<PostStats[]>();
-  const statsOf = new Map((latest ?? []).map((s) => [s.variant_id, s]));
+  /** Without ads, as Instagram gives them by default. */
+  const withoutAds = new Map((latest ?? []).map((s) => [s.variant_id, s]));
+  const statsOf = new Map((latest ?? []).map((s) => [s.variant_id, shownStats(s)]));
   const { data: audience } = await supabase.from("account_stats_latest").select("*").returns<AccountStats[]>();
   const audienceOf = new Map((audience ?? []).map((a) => [a.account_id, a]));
   const { count: syncing } = await supabase
@@ -124,6 +126,8 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
   const lastSync = shown.map((s) => s.fetched_at).sort().pop();
   const noInsights = shown.length > 0 && shown.every((s) => s.views === null);
   const withViews = shown.filter((s) => s.views !== null);
+  const organic = withViews.map((s) => withoutAds.get(s.variant_id)!);
+  const promoted = organic.some(isPromoted);
 
   const params = { period, account, sort, dir };
   const href = (change: Partial<typeof params>) => `/stats?${new URLSearchParams({ ...params, ...change })}`;
@@ -189,13 +193,18 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: "Posts", value: fmt(rows.length) },
-          { label: "Views", value: withViews.length ? fmt(sum(withViews.map((s) => s.views))) : "—" },
-          { label: "Views per post", value: withViews.length ? fmt(Math.round(sum(withViews.map((s) => s.views)) / withViews.length)) : "—" },
-          { label: "Likes", value: shown.length ? fmt(sum(shown.map((s) => s.likes))) : "—" },
+          { label: "Views", value: withViews.length ? fmt(sum(withViews.map((s) => s.views))) : "—", organic: fmt(sum(organic.map((s) => s.views))) },
+          {
+            label: "Views per post",
+            value: withViews.length ? fmt(Math.round(sum(withViews.map((s) => s.views)) / withViews.length)) : "—",
+            organic: fmt(Math.round(sum(organic.map((s) => s.views)) / Math.max(1, organic.length))),
+          },
+          { label: "Likes", value: shown.length ? fmt(sum(shown.map((s) => s.likes))) : "—", organic: fmt(sum(shown.map((s) => withoutAds.get(s.variant_id)!.likes))) },
         ].map((t) => (
           <div key={t.label} className="card py-3">
             <div className="text-xs text-zinc-500">{t.label}</div>
             <div className="text-xl font-semibold tabular-nums">{t.value}</div>
+            {promoted && "organic" in t && <div className="text-xs text-zinc-500">{t.organic} without ads</div>}
           </div>
         ))}
       </div>
@@ -207,8 +216,8 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
             briefId: p.brief_id,
             accountId: p.account_id,
             kind: p.kind,
-            views: statsOf.get(p.id)?.views ?? null,
-            reach: statsOf.get(p.id)?.reach ?? null,
+            views: withoutAds.get(p.id)?.views ?? null,
+            reach: withoutAds.get(p.id)?.reach ?? null,
           }))}
       />
 
@@ -245,6 +254,8 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
             <tbody className="divide-y divide-zinc-100">
               {rows.map((p) => {
                 const s = statsOf.get(p.id);
+                const own = withoutAds.get(p.id);
+                const ad = own !== undefined && isPromoted(own);
                 const a = handleOf.get(p.account_id);
                 const topic = p.briefs?.pain_points
                   ? `${p.briefs.pain_points.audiences?.name ?? "Audience"}: ${p.briefs.pain_points.description}`
@@ -263,7 +274,10 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
                           <div className="flex h-15 w-12 shrink-0 items-center justify-center rounded bg-zinc-100 text-xs text-zinc-400">{p.kind}</div>
                         )}
                         <div className="min-w-0">
-                          <div className="truncate font-medium">{p.briefs?.title || p.caption.split("\n")[0] || "Untitled"}</div>
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium">{p.briefs?.title || p.caption.split("\n")[0] || "Untitled"}</span>
+                            {ad && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800">Promoted</span>}
+                          </div>
                           <div className="truncate text-xs text-zinc-500">{topic}</div>
                           <div className="text-xs text-zinc-400">
                             @{a?.handle ?? "?"} · {p.locale} · {p.platform === "instagram" && p.kind === "reel" ? "Reel" : p.kind === "reel" ? "video" : p.kind}
@@ -277,6 +291,12 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
                     {METRICS.map((m) => (
                       <td key={m.key} className={`whitespace-nowrap px-2 py-2 text-right tabular-nums ${sort === m.key ? "font-semibold" : ""}`}>
                         {fmtMetric(m.key, s?.[m.key])}
+                        {ad && countsAds(m.key) && own[m.key] !== s?.[m.key] && (
+                          <div className="text-xs font-normal text-zinc-500" title="Without ads">
+                            {fmt(own[m.key])}
+                            <span className={m.key === "views" ? "" : "sr-only"}> without ads</span>
+                          </div>
+                        )}
                       </td>
                     ))}
                     <td className="px-4 py-2 text-right">
@@ -291,6 +311,12 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
               })}
             </tbody>
           </table>
+          {promoted && (
+            <p className="border-t border-zinc-100 px-4 py-3 text-xs text-zinc-600">
+              Promoted posts show everything, as Instagram does. The small grey numbers below are without ads. Instagram gives other apps no totals
+              for shares and saves, so these are always without ads and can be lower than in its own app. So are watch time and skip rate.
+            </p>
+          )}
         </div>
       )}
 

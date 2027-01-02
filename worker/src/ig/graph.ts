@@ -65,6 +65,11 @@ export interface MediaStats {
   /** Reels only: average watch time in ms, and the skip rate in percent. */
   avg_watch_ms: number | null;
   skip_rate: number | null;
+  /** With ads (and Facebook); everything above is without. */
+  total_views: number | null;
+  total_viewers: number | null;
+  total_likes: number | null;
+  total_comments: number | null;
   /** Why the insights (views, reach, shares, saves) are missing, e.g. a missing permission. */
   insightsError?: string;
 }
@@ -100,6 +105,17 @@ const INSIGHT_METRICS = {
   shares: "shares",
   saved: "saves",
   total_interactions: "total_interactions",
+} as const satisfies Record<string, keyof Omit<MediaStats, "insightsError">>;
+
+/**
+ * Totals with ads: the metrics above leave out what a promotion brought. Only with Facebook Login
+ * (https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights/, read 2027-01-02).
+ */
+const TOTAL_METRICS = {
+  total_views: "total_views",
+  total_viewers: "total_viewers",
+  total_likes: "total_likes",
+  total_comments: "total_comments",
 } as const satisfies Record<string, keyof Omit<MediaStats, "insightsError">>;
 
 /** Only for reels: Instagram refuses the whole request when one of these is asked of another post. */
@@ -253,6 +269,10 @@ export class HttpIgGraph implements IgGraph, IgStats, IgAccountInsights {
       total_interactions: null,
       avg_watch_ms: null,
       skip_rate: null,
+      total_views: null,
+      total_viewers: null,
+      total_likes: null,
+      total_comments: null,
     };
     const read = async (metrics: Record<string, keyof Omit<MediaStats, "insightsError">>): Promise<string | null> => {
       try {
@@ -276,7 +296,9 @@ export class HttpIgGraph implements IgGraph, IgStats, IgAccountInsights {
         return (e as Error).message;
       }
     };
-    const error = await read(INSIGHT_METRICS);
+    // In one request, so that both sets are from the same moment. Where the totals are refused, the rest still counts.
+    const all = await read({ ...INSIGHT_METRICS, ...TOTAL_METRICS });
+    const error = all && (await read(INSIGHT_METRICS));
     if (error) stats.insightsError = error;
     else if (kind === "reel") {
       const reelError = await read(REEL_METRICS);

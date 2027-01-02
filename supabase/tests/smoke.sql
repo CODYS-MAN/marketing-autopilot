@@ -263,11 +263,12 @@ select pg_temp.check((select status from accounts where id = (select v from ids 
 select pg_temp.as_service();
 insert into post_stats (brand_id, variant_id, views, likes, fetched_at)
   select b.v, v.v, 10, 1, now() - interval '6 hours' from ids b, ids v where b.k = 'brand' and v.k = 'variant';
-insert into post_stats (brand_id, variant_id, views, likes, avg_watch_ms, skip_rate)
-  select b.v, v.v, 25, 3, 6709, 58.3 from ids b, ids v where b.k = 'brand' and v.k = 'variant';
+insert into post_stats (brand_id, variant_id, views, likes, avg_watch_ms, skip_rate, total_views)
+  select b.v, v.v, 25, 3, 6709, 58.3, 1118 from ids b, ids v where b.k = 'brand' and v.k = 'variant';
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 select pg_temp.check((select count(*) from post_stats) = 2 and (select views from post_stats_latest) = 25, 'member sees the stats and the latest reading');
 select pg_temp.check((select avg_watch_ms = 6709 and skip_rate = 58.3 from post_stats_latest), 'the latest reading has reel watch time and skip rate');
+select pg_temp.check((select total_views from post_stats_latest) = 1118, 'the latest reading has the totals with ads');
 select pg_temp.expect_error($$insert into post_stats (brand_id, variant_id, views) select b.v, v.v, 1 from ids b, ids v where b.k = 'brand' and v.k = 'variant'$$,
   'members cannot write stats');
 insert into jobs (owner_id, type, payload, dedupe_key) values ('00000000-0000-0000-0000-00000000000a', 'sync_post_stats', '{}', 'sync_post_stats');

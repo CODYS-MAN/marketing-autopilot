@@ -13,7 +13,7 @@ export function FormatsCard({ posts }: { posts: FormatPost[] }) {
     <section className="card space-y-3">
       <div>
         <h2 className="font-semibold">Carousel or Reel?</h2>
-        <p className="text-sm text-zinc-500">Average per Instagram post in this period.</p>
+        <p className="text-sm text-zinc-500">Average per Instagram post in this period, without views from ads.</p>
       </div>
       <table className="text-sm">
         <thead>
